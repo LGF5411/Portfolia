@@ -313,3 +313,58 @@ ul,ol{padding:0;list-style:none}
 .js [data-r="media"]{transition-duration:.5s;transition-delay:0s}
 .proj{padding-block:clamp(48px,7vh,100px)}
 .hero h1{font-size:clamp(26px,2.45vw,42px);line-height:1.14}
+/* v5: the reel, proof, live */
+@property --glow{syntax:'<color>';inherits:true;initial-value:#6C7BFF}
+.hero{grid-template-rows:auto auto;row-gap:clamp(26px,4vh,44px);align-items:center}
+.hero .say{grid-row:1}
+.hero .stage{grid-row:1;grid-column:6 / -1}
+.hero .index{grid-row:2;grid-column:1 / -1;border-top:1px solid var(--line);padding-top:clamp(16px,2.2vh,22px)}
+.reelbox{transition:--glow .9s var(--ease)}
+.reelbox .glow{position:absolute;inset:-14% -9% -16%;background:radial-gradient(closest-side,var(--glow) 0%,transparent 72%);opacity:.3;filter:blur(46px);pointer-events:none;z-index:0}
+.reelbox .slides{position:relative;display:grid;z-index:1}
+.reelbox .slide{grid-area:1 / 1;opacity:0;visibility:hidden;transform:scale(.985);transition:opacity .7s var(--ease),transform .9s var(--ease),visibility 0s .7s;display:block}
+.reelbox .slide.on{opacity:1;visibility:visible;transform:none;transition:opacity .7s var(--ease),transform .9s var(--ease),visibility 0s}
+.reelbox .slide .frame{box-shadow:0 30px 70px -34px rgba(20,22,40,.45)}
+.reelcap{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-top:16px;font-size:15px}
+.reelcap b{font-weight:600}
+.reelcap span{color:var(--muted);flex:1 1 16em}
+.reelcap a{display:inline-flex;gap:6px;align-items:center;text-decoration:none;border-bottom:1px solid currentColor;padding-bottom:1px}
+.reelcap a .ico{width:15px;height:15px}
+.hero .index a{position:relative;padding-bottom:9px;text-decoration:none}
+.hero .index a::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--ink);transform:scaleX(0);transform-origin:left}
+.hero .index a.on::after{transform:scaleX(1)}
+.hero .index.auto a.on::after{animation:reelbar 5.2s linear both}
+.hero .index a.on b{color:var(--ink)}
+.hero .index a:not(.on) b{color:var(--muted)}
+.hero .index a:hover b{color:var(--ink)}
+@keyframes reelbar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.calm .reelbox .slide{transform:none}
+.cmp{grid-column:1 / -1;margin-top:clamp(20px,3vh,32px)}
+.cmp .frame{position:relative;overflow:hidden;touch-action:pan-y}
+.cmp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top}
+.cmp .cmp-a{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--p)) 0 0)}
+.cmp .bar{position:absolute;top:0;bottom:0;left:var(--p);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.cmp .bar::after{content:"";position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px;border-radius:50%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.3);background-image:linear-gradient(90deg,transparent 46%,#111 46%,#111 54%,transparent 54%);background-size:10px 12px;background-repeat:repeat-x;background-position:center}
+.cmp .lbl{position:absolute;top:14px;font-size:13px;font-weight:600;padding:5px 9px;border-radius:6px;background:rgba(255,255,255,.92);color:#111}
+.cmp .lbl.l{left:14px}.cmp .lbl.r{right:14px}
+.cmp input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.cmp input:focus-visible + *{outline:none}
+.proof .why{display:grid;gap:12px;margin-top:6px}
+.proof .why li{display:grid;grid-template-columns:22px 1fr;gap:12px;align-items:start}
+.proof .why .ico{color:var(--accent);margin-top:3px}
+.frame.live{background:#fff}
+.frame.live iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.livenote{margin-top:12px}
+button.go{font:inherit;cursor:pointer}
+button.go[disabled]{opacity:.55;cursor:default}
+@media (max-width:1100px){.hero .stage{grid-row:auto;grid-column:1 / -1}.hero .say{grid-row:auto}.hero .index{grid-row:auto}}
+@media (max-width:700px){.hero .stage{margin-left:0}.reelbox .glow{inset:-8% -4%}.cmp .lbl{font-size:12px;top:10px}}
+button.go{font:600 16px/1.5 var(--sans);background:none;border:0;border-bottom:1.5px solid var(--ink);color:inherit;border-radius:0}
+button.go.fill{background:var(--ink);color:var(--bg);border:0;border-radius:4px}
+.reelbox .glow{opacity:.5;filter:blur(40px)}
+.hero .index ol{gap:10px clamp(14px,1.75vw,34px)}
+.cmp .lbl{z-index:2;pointer-events:none}
+.cmp .bar{z-index:2;pointer-events:none}
+.cmp input{z-index:3}
+.cmp .frame{aspect-ratio:16/10}
+.proof .why{list-style:none;padding:0}

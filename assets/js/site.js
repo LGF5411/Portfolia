@@ -12,6 +12,59 @@
     if (to && document.querySelector('.hero') && !/\/(shop|beauty)\/(index\.html)?$/.test(location.pathname)) location.replace(to);
   })();
 
+  /* 0b. The reel: seven projects take turns on the first screen. Names under it are its tabs. */
+  (function () {
+    var reel = document.querySelector('[data-reel]'); if (!reel) return;
+    var slides = [].slice.call(reel.querySelectorAll('.slide')), nav = document.querySelector('.hero .index'),
+        tabs = [].slice.call(document.querySelectorAll('[data-reel-tab]')), cap = document.querySelector('.reelcap'),
+        i = 0, timer = null, hold = false, D = 5200, root = document.documentElement;
+    function calm() { return root.classList.contains('calm'); }
+    function schedule() {
+      clearTimeout(timer);
+      var auto = !hold && !calm() && !document.hidden;
+      if (nav) { nav.classList.remove('auto'); if (auto) { void nav.offsetWidth; nav.classList.add('auto'); } }
+      if (auto) timer = setTimeout(function () { go(i + 1); }, D);
+    }
+    function go(n) {
+      var v = slides[i].querySelector('video'); if (v) v.pause();
+      slides[i].classList.remove('on'); slides[i].setAttribute('tabindex', '-1'); if (tabs[i]) tabs[i].classList.remove('on');
+      i = (n + slides.length) % slides.length;
+      var s = slides[i]; s.classList.add('on'); s.removeAttribute('tabindex'); if (tabs[i]) tabs[i].classList.add('on');
+      reel.style.setProperty('--glow', s.getAttribute('data-glow'));
+      if (cap) { cap.querySelector('b').textContent = s.getAttribute('data-name'); cap.querySelector('span').textContent = s.getAttribute('data-what'); cap.querySelector('a').href = s.href; }
+      v = s.querySelector('video');
+      if (v && !calm()) { v.muted = true; var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+      schedule();
+    }
+    tabs.forEach(function (t, n) {
+      t.addEventListener('pointerenter', function (e) { if (e.pointerType === 'touch') return; hold = true; if (n !== i) go(n); else schedule(); });
+      t.addEventListener('pointerleave', function () { hold = false; schedule(); });
+      t.addEventListener('focus', function () { hold = true; if (n !== i) go(n); else schedule(); });
+      t.addEventListener('blur', function () { hold = false; schedule(); });
+    });
+    reel.addEventListener('pointerenter', function (e) { if (e.pointerType === 'touch') return; hold = true; schedule(); });
+    reel.addEventListener('pointerleave', function () { hold = false; schedule(); });
+    document.addEventListener('visibilitychange', schedule);
+    go(0);
+  })();
+
+  /* 0c. Before and after: drag the line. */
+  [].forEach.call(document.querySelectorAll('[data-cmp]'), function (c) {
+    var r = c.querySelector('input[type=range]');
+    function set() { c.style.setProperty('--p', r.value + '%'); }
+    r.addEventListener('input', set); set();
+  });
+
+  /* 0d. "Try it on this page": the live prototype loads into the frame only when asked. */
+  [].forEach.call(document.querySelectorAll('[data-live]'), function (b) {
+    b.addEventListener('click', function () {
+      var box = document.querySelector('.case-hero'); if (!box) { location.href = b.getAttribute('data-live'); return; }
+      if (window.innerWidth < 900) { window.open(b.getAttribute('data-live'), '_blank', 'noopener'); return; }
+      box.innerHTML = '<div class="frame wide live"><iframe title="Live prototype" src="' + b.getAttribute('data-live') + '"></iframe></div><p class="small livenote">This is the real thing, running inside the page. Click around.</p>';
+      box.classList.add('in'); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); b.disabled = true; b.textContent = 'Running below';
+    });
+  });
+
   /* 0. Motion switch: footer always; header only when the system setting silenced the page. */
   [].forEach.call(document.querySelectorAll('[data-motion]'), function (b) {
     var top = b.classList.contains('motion--top');

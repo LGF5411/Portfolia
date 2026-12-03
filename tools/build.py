@@ -87,7 +87,7 @@ P = [
  dict(slug='lobby', tone='lobby', n='01', name='Lobby', kind='My own product · Windows app and browser',
       q='“Can we talk and still hear the same track?”',
       a='A voice app for playing with friends. Everyone hears the same music, and it steps back the moment someone speaks.',
-      meta=[('user','Idea, product decisions, UX and UI'),('pulse','Version 0.14, in testing with friends since November 2026'),('globe','7 interface languages')]),
+      meta=[('user','Idea, product decisions, UX and UI'),('pulse','Version 0.19, in testing with friends since November 2026'),('globe','7 interface languages')]),
  dict(slug='bolt', tone='bolt', n='02', name='Answers before the app', kind='bolt.eu redesign · unofficial concept',
       q='“What will my airport ride cost?”',
       a='Four public pages of bolt.eu, rebuilt so each one answers the visitor’s question first and then opens the app with the trip already filled in.',
@@ -145,7 +145,7 @@ def home_media(R, p):
     return f'<a class="media" href="{R}work/{s}/index.html" data-cursor="Open case" data-r="media" aria-label="Open the {p["name"]} case">{inner}</a>'
 
 HOME = {
- 'lobby': ('voice app', 'Voice chat where friends hear the same music', 'The idea, the call and music scenarios, the UI canvases, every product decision. Code written with Claude.', 'Version 0.14, in testing with friends.'),
+ 'lobby': ('voice app', 'Voice chat where friends hear the same music', 'The idea, the call and music scenarios, the UI canvases, every product decision. Code written with Claude.', 'Version 0.19, in testing with friends.'),
  'bolt': ('website concept', 'Website concept: see the price of a ride before installing the app', 'The audit of eight pages, the concept, direction and sign-off of the prototype. Code written with Claude.', 'Independent concept. Not tested with users.'),
  'tallink': ('campaign', 'Christmas campaign concept: landing page, film, banners, print', 'The idea, the choices, final copy in Estonian and English. Production with Claude.', 'Independent concept. Prices and dates are samples.'),
  'pilk': ('banner studio', 'My own banner studio: one idea delivered in 26 sizes', 'The business, the offer, the prices, sign-off on every page. Design and code with Claude.', 'Live, taking first requests.'),
@@ -173,6 +173,21 @@ def card_media(R, slug):
     k, src, alt = CARD[slug]
     return vid(R, src, alt=alt) if k == 'v' else img(R, src, alt, w=1440, h=900)
 
+GLOW = {'lobby': '#6C7BFF', 'bolt': '#2FCB80', 'tallink': '#3D63C9', 'pilk': '#C552C9', 'cosmetics': '#FFB25A', 'manguarvutid': '#8090FF', 'restart': '#9DB3CE'}
+
+def reel(R, order):
+    out = ''
+    for n, s in enumerate(order):
+        k, src, alt = CARD[s]; tag, what, part, status = HOME[s]; name = TITLE.get(s, BY[s]['name'])
+        if k == 'v':
+            m = f'<video muted loop playsinline preload="{"auto" if n == 0 else "none"}" poster="{R}assets/work/{src}.jpg" aria-label="{alt}"><source src="{R}assets/work/{src}.mp4" type="video/mp4"></video>'
+        else:
+            m = f'<img src="{R}assets/work/{src}.webp" alt="{alt}" width="1440" height="900"{"" if n == 0 else " loading=\"lazy\""}>'
+        out += f'<a class="slide{" on" if n == 0 else ""}" href="{R}work/{s}/index.html" data-glow="{GLOW[s]}" data-name="{name}" data-what="{what}" data-cursor="{name}" aria-label="Open the {name} case"{"" if n == 0 else " tabindex=\"-1\""}><div class="frame wide">{m}</div></a>'
+    s0 = order[0]
+    return (f'<div class="rel reelbox" data-reel style="--glow:{GLOW[s0]}"><i class="glow" aria-hidden="true"></i><div class="slides">{out}</div></div>'
+            f'<p class="reelcap"><b>{TITLE.get(s0, BY[s0]["name"])}</b><span>{HOME[s0][1]}</span><a href="{R}work/{s0}/index.html">Open the case{ico("arrow")}</a></p>')
+
 def hero_stage(R, variant):
     a = lambda slug, inner: f'<a href="{R}work/{slug}/index.html" data-cursor="{BY[slug]["name"]}" aria-label="Open the {BY[slug]["name"]} case">{inner}</a>'
     if variant == 'shop':
@@ -185,7 +200,7 @@ def build_home(variant=''):
     R = '../' if variant else ''
     V = VARIANTS[variant]
     order = V['key'] + V['rest']
-    idx = ''.join(f'<li><a href="#{s}"><b>{TITLE.get(s, BY[s]["name"])}</b><span>{HOME[s][0]}</span></a></li>' for s in order)
+    idx = ''.join(f'<li><a href="{R}work/{s}/index.html" data-reel-tab{" class=\"on\"" if n == 0 else ""}><b>{TITLE.get(s, BY[s]["name"])}</b><span>{HOME[s][0]}</span></a></li>' for n, s in enumerate(order))
     rows = ''
     for n, s in enumerate(V['key']):
         p = BY[s]; tag, what, part, status = HOME[s]; part = ROLE[s][0]
@@ -213,18 +228,18 @@ def build_home(variant=''):
     body = f'''
 <section class="wrap hero">
   <div class="say">
-    <p class="kicker" data-r>{ico('pin')}Junior Product Designer · Tallinn</p>
+    <p class="kicker" data-r>{ico('pin')}Junior Product Designer (UX/UI) · Tallinn</p>
     <h1 data-r style="--i:1">I designed Lobby, a voice app my friends and I talk in. I design interfaces for apps and websites and test them as working prototypes.</h1>
-    <p class="lead" data-r style="--i:2">Looking for a junior position or an internship, in Tallinn or remote. Two projects to start with are right below.</p>
+    <p class="lead" data-r style="--i:2">Looking for a junior position or an internship, in Tallinn or remote. Seven projects play on the screen; two to start with are right below.</p>
     <div class="links" data-r style="--i:3"><a class="go fill" href="#work">See the two projects{ico('arrow')}</a>{ext(LINKEDIN, "LinkedIn", "go")}<a class="go" href="mailto:{EMAIL}">Email</a><a class="go" href="{R}cv.pdf">CV{ico('arrow')}</a></div>
     <p class="facts-line" data-r style="--i:4"><span><i class="dot"></i>Available now</span><span>{ico('globe')}Estonian, English, Ukrainian, Russian</span></p>
   </div>
   <div class="stage" data-r="media" style="--i:2">
-    <div class="rel">{hero_stage(R, variant)}</div>
-    <p class="small cap">{V['cap']}</p>
+    {reel(R, order)}
   </div>
+  <nav class="index" aria-label="Projects, shown one after another on the screen above"><ol>{idx}</ol></nav>
 </section>
-<nav class="index wrap" id="work" aria-label="Projects" data-r><ol>{idx}</ol></nav>
+<span id="work"></span>
 {rows}
 <section class="more" data-tone-zone="base"><div class="wrap">
   <div class="head">
@@ -234,8 +249,8 @@ def build_home(variant=''):
   <div class="mgrid">{more}</div>
 </div></section>
 '''
-    page(R, (variant + '/' if variant else '') + 'index.html', 'Andrii Shnayder · junior product designer, Tallinn',
-         'Junior product designer in Tallinn. I design app and website interfaces and build clickable prototypes with AI. Start with two projects: Lobby, a voice app, and a bolt.eu concept.', body, current='work')
+    page(R, (variant + '/' if variant else '') + 'index.html', 'Andrii Shnayder · junior product designer (UX/UI), Tallinn',
+         'Junior product designer (UX/UI) in Tallinn. I design app and website interfaces and build clickable prototypes with AI. Start with two projects: Lobby, a voice app, and a bolt.eu concept.', body, current='work')
 
 # ------------------------------------------------------------------ case pages
 def sec(n, label, inner):
@@ -267,8 +282,27 @@ LEADS = {
  'manguarvutid': 'A redesign concept for a gaming-PC shop in Tallinn: say what you play, and the shop does the comparing.',
  'restart': 'A laptop repair service designed for a UX course. The real task was removing the fear of an open-ended bill.',
 }
+def compare(R, a, b, la, lb, alt_a, alt_b):
+    return (f'<div class="cmp" data-cmp style="--p:50%"><div class="frame wide">'
+            f'<img src="{R}assets/work/{b}.webp" alt="{alt_b}" width="1600" height="1000" loading="lazy">'
+            f'<div class="cmp-a"><img src="{R}assets/work/{a}.webp" alt="{alt_a}" width="1600" height="1000" loading="lazy"></div>'
+            f'<i class="bar" aria-hidden="true"></i><span class="lbl l">{la}</span><span class="lbl r">{lb}</span>'
+            f'<input type="range" min="0" max="100" value="50" aria-label="Drag to compare {la} and {lb}"></div></div>')
+
+def proof(R, slug):
+    if slug != 'bolt': return ''
+    return sec('→', 'Proof: one decision, start to finish', f'''<div class="body" data-r><h2>I built version 1, saw what was wrong with it, and rebuilt it.</h2>
+  <ul class="rows why">
+    <li>{ico('eye')}<span><b>What I saw.</b> Version 1 answered the visitor’s question, but it looked like the app, not like bolt.eu.</span></li>
+    <li>{ico('tool')}<span><b>What I changed.</b> Bolt’s own header, page order and photography came back. The map moved lower, to where a visitor is ready to compare.</span></li>
+    <li>{ico('flag')}<span><b>What I kept.</b> The answer first: a price range for your own route before the QR code.</span></li>
+  </ul></div>
+  {compare(R, 'bolt/v1-home', 'bolt/v3-home', 'Version 1', 'Version 3', 'Version 1: a dark night-city map as the homepage', 'Version 3: white pages, Bolt header and photography')}''').replace('class="sec"', 'class="sec proof"')
+
+LIVE = {'bolt': 'https://lgf5411.github.io/bolt-web-concept/prototype/', 'pilk': 'https://lgf5411.github.io/pilk/', 'tallink': 'https://lgf5411.github.io/Talink/07-maandumisleht/'}
+
 BRIEF = {
- 'lobby': ('Voice lived in one app and music in another.', 'One room for both. Music steps back under speech, and one key silences everything.', 'Version 0.14, in testing with friends.'),
+ 'lobby': ('Voice lived in one app and music in another.', 'One room for both. Music steps back under speech, and one key silences everything.', 'Version 0.19, in testing with friends.'),
  'bolt': ('On eight pages, every rider button opens one QR dialog that knows nothing about you.', 'A fare range for your own route and a map of what is near, in Bolt’s own style.', 'Audit and coded prototype. Not tested with visitors.'),
  'tallink': ('A Christmas offer has to be noticed in the loudest month of the year.', 'One image, the pause sign on the water, carried across web, film, banners and print.', 'Unofficial concept. Prices and dates are samples.'),
  'pilk': ('One banner is never one: every platform asks for its own size.', 'The first screen shows one idea turning into 26 sizes, with your own headline in it.', 'Live and taking first requests. No paying clients yet.'),
@@ -282,6 +316,9 @@ def case(slug, title_extra, facts, links, hero, sections, desc):
     title_extra = LEADS.get(slug, title_extra)
     facts = [(i, k, re.sub(r'[.;]? AI: [A-Za-z, ]+$', '', v)) for i, k, v in facts if k not in ('Role', 'Who did what')]
     facts = [('user', 'Role', ROLE[slug][0])] + facts + [('tool', 'Development', ROLE[slug][1])]
+    if slug in LIVE:
+        links = f'<button class="go fill" type="button" data-live="{LIVE[slug]}">Try it on this page{ico("arrow")}</button>' + links.replace('go fill', 'go')
+
     b = BRIEF.get(slug)
     brief = '' if not b else ('<div class="wrap"><dl class="brief" data-r>'
         + f'<div>{ico("chat")}<dt>Problem</dt><dd>{b[0]}</dd></div>'
@@ -302,6 +339,7 @@ def case(slug, title_extra, facts, links, hero, sections, desc):
 </header>
 <div class="wrap case-hero" data-r="media">{hero}</div>
 {brief}
+{proof(R, slug)}
 {''.join(sections)}
 <nav class="next" aria-label="Next project"><div class="wrap"><a href="{R}work/{nx['slug']}/index.html" data-r>
   <span class="kicker">Next · {nx['n']} {nx['name']}{ico('arrow')}</span><span class="q">{nx['q']}</span></a></div></nav>
@@ -316,7 +354,7 @@ def build_cases():
       [('user','Role','Idea, product decisions, UX, UI canvases, testing. Code written with Claude under my direction.'),
        ('cal','When','November 2026, ongoing'),
        ('tool','Built with','Design canvases, Svelte, Tauri, Rust voice engine, Supabase'),
-       ('pulse','Status','Version 0.14, in testing with friends'),
+       ('pulse','Status','Version 0.19, in testing with friends'),
        ('chat','Who did what','Me: the idea, every product decision, the design canvases, testing with friends. Claude: the code')],
       ext('https://lobby-voice.online', 'Visit lobby-voice.online', 'go fill'),
       vid(R, 'lobby/call', alt='Lobby call screen: four friends as pixel beetles in a night forest, a track playing in the header, call chat below'),
@@ -334,12 +372,14 @@ def build_cases():
        sec('03','The screens',
          '<div class="pair">' +
          fig(img(R,'lobby/day','The same call in daylight: five friends, light theme'), '<b>Day.</b> The forest follows the local time, so the same call looks different at noon and at midnight.', '') +
-         fig(img(R,'lobby/dm','A one-to-one call inside a chat, with a failed message and a Retry link'), '<b>A call inside a chat.</b> A message that did not send says so and offers Retry.', '') +
-         fig(img(R,'lobby/server','A server with text and voice rooms, roles and a member list'), '<b>Servers.</b> Text and voice rooms, roles with colours, members grouped by role.', '') +
+         fig(img(R,'lobby/hybrid','A call inside a one-to-one chat: the forest scene on top, the conversation with a photo below'), '<b>A call inside a chat.</b> The call sits on top of the conversation, so messages and photos stay in reach.', '') +
+         fig(img(R,'lobby/server','A server: rooms in categories, role badges in messages, slow mode and pinned messages in the header, members grouped by role'), '<b>Servers.</b> Rooms in categories, roles with colours, pinned messages and slow mode for busy rooms.', '') +
+         fig(img(R,'lobby/levels','Server levels: level 4 of 10, progress from voice, messages and new members, and what each level unlocks'), '<b>Levels.</b> A server levels up from voice talks, messages and new members. Each of ten levels unlocks something for everyone.', '') +
+         fig(img(R,'lobby/chat','A chat with a photo, a zip archive with a Download button and a reply to an earlier message'), '<b>Chats.</b> Photos, files and replies, the same on every computer you sign in on.', '') +
          fig(img(R,'lobby/terrarium','Terrarium: a collection of pixel beetles with rarity levels'), '<b>Terrarium.</b> Minutes spent in calls with friends earn beetles. Everything can be earned for free.', '') +
          '</div>'),
        sec('04','In numbers', nums([
-         ('cal','14 days','from the first call by link to version 0.14 (7 to 21 November 2026)'),
+         ('cal','24 days','from the first call by link to version 0.19 (7 November to 1 December 2026)'),
          ('globe','7','interface languages: English, Estonian, Ukrainian, Russian, Polish, Latvian, Lithuanian'),
        ]) + '<p class="note" data-r>These are facts about the build, not about users. Lobby is tested by a small group of friends, and I have no usage statistics worth showing yet.</p>'),
        sec('05','What I learned', body_('A product is mostly decisions nobody sees.',
@@ -372,10 +412,7 @@ def build_cases():
          '</div>'),
        sec('03','The turn', body_('My first version solved the problem and lost the brand.',
          'Version 1 answered every question on a dark, app-like city map. It worked, but next to bolt.eu it no longer looked like Bolt. A public page has to be recognised in a second, so I audited Bolt’s house style and rebuilt every page inside it.')
-         + '<div class="pair">' +
-         fig(img(R,'bolt/v1-home','Version 1: a dark night-city map as the homepage', w=1280, h=800), '<b>Version 1.</b> Strong demo, but dense and closer to the app than to the website.', '') +
-         fig(img(R,'bolt/v3-home','Version 3: white pages, Bolt header and photography', w=1600, h=1000), '<b>Version 3.</b> Bolt’s header, page order and photography. The map moved down to where a visitor is ready to compare.', '') +
-         '</div>'),
+         + ''),
        sec('04','Why it is like this', body_('Most of what looks like a problem has a reason.',
          'Before changing anything I wrote down why bolt.eu probably works the way it does. No fare on the page: prices move with demand, and a wrong number is a legal risk. So the concept shows a labelled range, and markets that cannot show estimates get a static “from” table in the same component.',
          'The full case walks through every finding, the handoff file in Figma and what I cut.',
@@ -626,7 +663,7 @@ def build_about():
   </div>
 </div></section>
 '''
-    page(R, 'about/index.html', 'About · Andrii Shnayder', 'Andrii Shnayder, product designer in Tallinn: how I work, tools and contact.', body, current='about')
+    page(R, 'about/index.html', 'About · Andrii Shnayder', 'Andrii Shnayder, junior product designer (UX/UI) in Tallinn: how I work, tools and contact.', body, current='about')
 
 def build_404():
     body = f'''<section class="about"><div class="wrap"><h1>“Where did that page go?”</h1>
