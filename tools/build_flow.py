@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Liquid: a motion variant of the portfolio, built from the same texts as the main site (tools/build.py),
-so facts never drift between the two. Run from the site root:
+"""Liquid: the main site since 2026-12-03, built from the same texts as version 5 (tools/build.py),
+so facts never drift between the two. Run from the site root, after tools/build.py:
 
-    python3 tools/build_flow.py                    -> flow/  (shares assets/, cv.pdf with the main site)
-    python3 tools/build_flow.py --standalone DIR   -> DIR/   (a self-contained copy, e.g. for a preview)
+    python3 tools/build_flow.py                    -> the site root: index, shop, beauty, work/*, about, 404
+    python3 tools/build_flow.py --standalone DIR   -> DIR/  (a self-contained copy, e.g. for a preview)
 
-The variant is marked noindex: it is a design study next to the main site, not a second portfolio."""
+Version 5 stays in v5/ (noindex) for comparison."""
 import os, re, sys, json, shutil, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build as B
@@ -24,12 +24,15 @@ INK = {
  'manguarvutid': ('#2a4fa6', '#86a4f4', '#c6d6fb'),
  'restart': ('#435d7c', '#97adc8', '#c3d6ee'),
 }
-OUT, SHARED = 'flow', '../'
+OUT, SHARED, STANDALONE = '', '', False
 
 HEAD_JS = ("(function(d){d.classList.add('js','motion-ready');var q=location.search,s=null;try{s=localStorage.getItem('motion-pref')}catch(e){}"
            "var soft=/[?&]motion=reduce/.test(q)||(s==='reduce'&&!/[?&]motion=full/.test(q));if(soft)d.classList.add('motion-soft');"
            "try{var v=sessionStorage.getItem('veil');if(v){sessionStorage.removeItem('veil');if(!soft){d.classList.add('veiled');d.style.setProperty('--veil',v)}}}catch(e){}"
            "})(document.documentElement)")
+# links sent before 2026-11-27: ?for=ecommerce|beauty now have pages of their own (only the root index carries this)
+OLD_LINKS = ("(function(){var m=/[?&]for=(ecommerce|beauty)(&|$)/.exec(location.search);"
+             "if(m)location.replace((m[1]==='beauty'?'beauty/':'shop/')+location.hash)})()")
 GOO = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>'
        '<filter id="fl-goo" x="-20%" y="-20%" width="140%" height="160%" color-interpolation-filters="sRGB">'
        '<feGaussianBlur in="SourceGraphic" stdDeviation="5.5" result="b"/>'
@@ -91,14 +94,19 @@ def flow_page(R, path, title, desc, body, tone='', current=''):
     if slug: body = rail_case(body, slug)
     cur = lambda k: ' aria-current="page"' if current == k else ''
     mail = f'mailto:{EMAIL}'
+    old = f'<script>{OLD_LINKS}</script>\n' if path == 'index.html' else ''
     doc = f'''<!doctype html>
 <html lang="en"{attrs}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
+{old}<title>{title}</title>
 <meta name="description" content="{desc}">
-<meta name="robots" content="noindex">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{desc}">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://lgf5411.github.io/Portfolia/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#f4fcf9">
 <link rel="icon" href="{R}favicon.svg" type="image/svg+xml">
 <link rel="preload" href="{R}assets/fonts/fraunces-latin-full-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -135,7 +143,7 @@ def flow_page(R, path, title, desc, body, tone='', current=''):
   </div>
   {wordmark()}
   <div class="fl-legal">
-    <p>The Bolt, Tallink, Organic Shop and Mänguarvutid.ee projects are independent concepts, not affiliated with or endorsed by those companies. This page is a motion study of my portfolio.</p>
+    <p>The Bolt, Tallink, Organic Shop and Mänguarvutid.ee projects are independent concepts, not affiliated with or endorsed by those companies.</p>
     <p><button class="fl-motion" type="button" data-motion>Reduce motion</button></p>
     <p>© 2026 Andrii Shnayder · Tallinn</p>
   </div>
@@ -241,28 +249,28 @@ def rail_case(body, slug):
     return f'<div class="wrap cx">{rail}{flow}</div>' + (nav[0] if nav else '')
 
 def build_404_flow():
+    R = '' if STANDALONE else '/Portfolia/'   # GitHub Pages serves 404.html at any depth, so its links cannot be relative
     big = drip_letters('404', {0: (.24, .12, .09), 1: (.4, 0, .09), 2: (.3, .12, .09)})
     body = f'''<section class="fl-404"><div class="wrap">
   <p class="big drips" aria-hidden="true">{big}<i class="pool"></i><svg><defs><linearGradient id="g404" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0"><stop offset="0" stop-color="#38bd95"/><stop offset=".55" stop-color="#8797f5"/><stop offset="1" stop-color="#ee8cbc"/></linearGradient></defs></svg></p>
-  <div class="say"><h1>This page melted.</h1><p class="fl-sub">The link is old or mistyped. The work is still here.</p>{drip('index.html', 'Back to the work' + ico('arrow'))}</div>
+  <div class="say"><h1>This page melted.</h1><p class="fl-sub">The link is old or mistyped. The work is still here.</p>{drip(R + 'index.html', 'Back to the work' + ico('arrow'))}</div>
 </div></section>'''
-    flow_page('', '404.html', 'Not found · Andrii Shnayder', 'Page not found.', body)
+    flow_page(R, '404.html', 'Not found · Andrii Shnayder', 'Page not found.', body)
 
 def main():
-    global OUT, SHARED
+    global OUT, SHARED, STANDALONE
     ap = argparse.ArgumentParser(); ap.add_argument('--standalone'); a = ap.parse_args()
     if a.standalone:
-        OUT, SHARED = a.standalone, ''
+        OUT, SHARED, STANDALONE = a.standalone.rstrip('/'), '', True
+        if os.path.abspath(OUT) in (os.getcwd(), os.path.dirname(os.getcwd())): sys.exit('--standalone needs a folder of its own')
         if os.path.isdir(OUT): shutil.rmtree(OUT)
         ign = shutil.ignore_patterns('minu-vahetus', 'site.js', 'og.jpg', 'geologica-*', 'onest-*', 'schibsted-*', 'newsreader-*')
         shutil.copytree('assets', os.path.join(OUT, 'assets'), ignore=ign)
         for f in ('cv.pdf', 'favicon.svg'): shutil.copy(f, os.path.join(OUT, f))
-    elif os.path.isdir(OUT):
-        shutil.rmtree(OUT)
     B.page = flow_page
     build_home_flow(); build_home_flow('shop'); build_home_flow('beauty')
     B.build_cases(); B.build_about(); build_404_flow()
-    print('built', OUT)
+    print('built', OUT or 'the site root')
 
 if __name__ == '__main__':
     main()

@@ -1,8 +1,8 @@
 import re
 #!/usr/bin/env python3
-"""Builds the static pages of the portfolio. Run from the site root:  python3 tools/build.py
-Texts live in this file; the output is plain HTML that can also be edited by hand."""
-import os, html
+"""Texts of the portfolio and the build of version 5. Run from the site root:  python3 tools/build.py  -> v5/ (noindex)
+The main site at the root is Liquid (tools/build_flow.py), built from these same texts: after a text change run both."""
+import os, html, shutil
 
 LINKEDIN = "https://www.linkedin.com/in/andrii-shnayder-a15bb8440/"
 EMAIL = "andruve09s@gmail.com"   # put the address here and rebuild; while empty, no e-mail is shown anywhere
@@ -32,6 +32,8 @@ def vid(R, src, cls="wide", extra="", alt=""):
 def img(R, src, alt, cls="wide", extra="", w=1920, h=1200):
     return f'<div class="frame {cls}"{extra}><img src="{R}assets/work/{src}.webp" alt="{alt}" width="{w}" height="{h}" loading="lazy" decoding="async"></div>'
 
+OUT = 'v5'   # version 5 is kept for comparison; the root belongs to Liquid since 2026-12-03
+
 def page(R, path, title, desc, body, tone="", current=""):
     t = f' data-tone="{tone}"' if tone else ''
     cur = lambda k: ' aria-current="page"' if current == k else ''
@@ -43,6 +45,7 @@ def page(R, path, title, desc, body, tone="", current=""):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{desc}">
+<meta name="robots" content="noindex">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:type" content="website">
@@ -79,8 +82,11 @@ def page(R, path, title, desc, body, tone="", current=""):
 </body>
 </html>
 '''
-    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    open(path, 'w', encoding='utf8').write(doc)
+    # links between version 5 pages stay inside v5/; files (assets, CV, icon) come from the site root
+    doc = re.sub(r'((?:src|href|poster|content|data-v|data-i)=")((?:\.\./)*)(assets/|cv\.pdf|favicon\.svg)', lambda m: m[1] + '../' + m[2] + m[3], doc)
+    dest = os.path.join(OUT, path)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    open(dest, 'w', encoding='utf8').write(doc)
 
 # ------------------------------------------------------------------ projects
 P = [
@@ -671,5 +677,6 @@ def build_404():
     page('/Portfolia/', '404.html', 'Not found · Andrii Shnayder', 'Page not found.', body)
 
 if __name__ == '__main__':
-    build_home(); build_home('shop'); build_home('beauty'); build_cases(); build_about(); build_404()
-    print('built')
+    if os.path.isdir(OUT): shutil.rmtree(OUT)
+    build_home(); build_home('shop'); build_home('beauty'); build_cases(); build_about()   # the site's 404 is Liquid's
+    print('built', OUT + '/')
