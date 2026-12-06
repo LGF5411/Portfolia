@@ -1,0 +1,9 @@
+[
+ {"name":"lobby-pchat","url":"http://localhost:5179/preview.html?screen=chat&pchat=c-k&phone=1","w":390,"h":844,"dpr":2,"wait":3000,"img":"/home/claude/portfolia/assets/work/lobby/x-pchat.webp"},
+ {"name":"lobby-pterra","url":"http://localhost:5179/preview.html?phone=1&srv=text&friends=1&pcall=0&terra=ready","w":390,"h":844,"dpr":2,"wait":3200,"img":"/home/claude/portfolia/assets/work/lobby/x-pterra.webp"},
+ {"name":"lobby-pclutch","url":"http://localhost:5179/preview.html?screen=call&n=4&phone=1&pcall=1&clutch=1&rooftime=21:30","w":390,"h":844,"dpr":2,"wait":3500,"img":"/home/claude/portfolia/assets/work/lobby/x-pclutch.webp"},
+ {"name":"os-shelf","url":"http://localhost:8811/body-scrubs.html","w":1440,"h":900,"dpr":2,"wait":2800,"out_w":1600,"img":"/home/claude/portfolia/assets/work/cosmetics/sc-shelf.webp"},
+ {"name":"os-pdp","url":"http://localhost:8811/p/blackberry-body-scrub-polishing.html","w":1440,"h":900,"dpr":2,"wait":2800,"out_w":1600,"img":"/home/claude/portfolia/assets/work/cosmetics/sc-pdp.webp"},
+ {"name":"os-menu","url":"http://localhost:8811/index.html","w":1440,"h":900,"dpr":2,"wait":2500,"out_w":1600,"img":"/home/claude/portfolia/assets/work/cosmetics/sc-menu.webp",
+  "js":"(()=>{const h=document.getElementById('menu-h');const s=h.closest('section')||h.parentElement;scrollTo(0,s.offsetTop+innerHeight*1.35)})()","wait2":2200}
+]

@@ -1,0 +1,16 @@
+[
+ {"name":"lobby-pcall","url":"http://localhost:5179/preview.html?screen=call&n=4&phone=1&pcall=1&rooftime=21:30","w":393,"h":764,"dpr":2,"wait":3500,
+  "img":"/home/claude/portfolia/assets/work/lobby/x-pcall.webp","wire":"/home/claude/portfolia/tools/wires/lobby-pcall.json"},
+ {"name":"lobby-pmain","url":"http://localhost:5179/preview.html?srv=voice&pmain=1&phone=1&pcall=0","w":393,"h":764,"dpr":2,"wait":3000,
+  "img":"/home/claude/portfolia/assets/work/lobby/x-pmain.webp","wire":"/home/claude/portfolia/tools/wires/lobby-pmain.json"},
+ {"name":"lobby-pclutch","url":"http://localhost:5179/preview.html?screen=call&n=4&phone=1&pcall=1&clutch=1&rooftime=21:30","w":393,"h":764,"dpr":2,"wait":3500,
+  "img":"/home/claude/portfolia/assets/work/lobby/x-pclutch.webp"},
+ {"name":"os-pdp-m","url":"http://localhost:8811/p/blackberry-body-scrub-polishing.html","w":393,"h":764,"dpr":2,"wait":2800,
+  "img":"/home/claude/portfolia/assets/work/cosmetics/sc-pdp-m.webp","wire":"/home/claude/portfolia/tools/wires/os-pdp-m.json"},
+ {"name":"os-home-m","url":"http://localhost:8811/index.html","w":393,"h":764,"dpr":2,"wait":3200,
+  "img":"/home/claude/portfolia/assets/work/cosmetics/sc-home-m.webp","wire":"/home/claude/portfolia/tools/wires/os-home-m.json"},
+ {"name":"bolt-drive-m","url":"http://localhost:8813/prototype/drive.html","w":393,"h":764,"dpr":2,"wait":3000,
+  "img":"/home/claude/portfolia/assets/work/bolt/x-drive.webp","wire":"/home/claude/portfolia/tools/wires/bolt-drive-m.json"},
+ {"name":"pilk-m","url":"http://localhost:8815/index.html","w":393,"h":764,"dpr":2,"wait":3000,
+  "img":"/home/claude/portfolia/assets/work/pilk/m7.webp"}
+]

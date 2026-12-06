@@ -90,10 +90,10 @@ def page(R, path, title, desc, body, tone="", current=""):
 
 # ------------------------------------------------------------------ projects
 P = [
- dict(slug='lobby', tone='lobby', n='01', name='Lobby', kind='My own product · Windows app and browser',
+ dict(slug='lobby', tone='lobby', n='01', name='Lobby', kind='My own product · Windows app, browser and phone',
       q='“Can we talk and still hear the same track?”',
       a='A voice app for playing with friends. Everyone hears the same music, and it steps back the moment someone speaks.',
-      meta=[('user','Idea, product decisions, UX and UI'),('pulse','Version 0.19, in testing with friends since November 2026'),('globe','7 interface languages')]),
+      meta=[('user','Idea, product decisions, UX and UI'),('pulse','Version 0.20.1, in testing with friends since November 2026'),('globe','7 interface languages')]),
  dict(slug='bolt', tone='bolt', n='02', name='Answers before the app', kind='bolt.eu redesign · unofficial concept',
       q='“What will my airport ride cost?”',
       a='Four public pages of bolt.eu, rebuilt so each one answers the visitor’s question first and then opens the app with the trip already filled in.',
@@ -108,10 +108,10 @@ P = [
       meta=[('box','26 sizes from one idea'),('chat','English, Estonian, Russian'),('pulse','Live, taking first requests')]),
 ]
 P2 = [
- dict(slug='cosmetics', tone='cosmetics', n='05', name='Organic Shop', kind='Online store redesign · unofficial concept',
+ dict(slug='cosmetics', tone='cosmetics', n='05', name='Organic Shop', kind='Cosmetics store redesign · unofficial concept',
       q='“Which of two hundred jars is mine?”',
-      a='A cosmetics store with a very large range, where the shelf asks the buyer’s question first: scrubs by scent, hair care by hair type.',
-      meta=[('box','E-commerce · working Shopify theme')]),
+      a='A natural-cosmetics brand with ninety-six similar jars: a dessert-menu site where every page does one job, and a working Shopify theme for the real store.',
+      meta=[('box','E-commerce · 107-page concept site and a Shopify theme')]),
  dict(slug='manguarvutid', tone='mangu', n='06', name='Tähekaart', kind='Mänguarvutid.ee redesign · unofficial concept',
       q='“Which PC will run my game?”',
       a='A gaming-PC shop where you pick a game, a screen and a frame rate, and the cheapest computer that manages it steps forward.',
@@ -151,11 +151,11 @@ def home_media(R, p):
     return f'<a class="media" href="{R}work/{s}/index.html" data-cursor="Open case" data-r="media" aria-label="Open the {p["name"]} case">{inner}</a>'
 
 HOME = {
- 'lobby': ('voice app', 'Voice chat where friends hear the same music', 'The idea, the call and music scenarios, the UI canvases, every product decision. Code written with Claude.', 'Version 0.19, in testing with friends.'),
+ 'lobby': ('voice app', 'Voice chat where friends hear the same music', 'The idea, the call and music scenarios, the UI canvases, every product decision. Code written with Claude.', 'Version 0.20.1 on Windows, in the browser and on a phone. In testing with friends.'),
  'bolt': ('website concept', 'Website concept: see the price of a ride before installing the app', 'The audit of eight pages, the concept, direction and sign-off of the prototype. Code written with Claude.', 'Independent concept. Not tested with users.'),
  'tallink': ('campaign', 'Christmas campaign concept: landing page, film, banners, print', 'The idea, the choices, final copy in Estonian and English. Production with Claude.', 'Independent concept. Prices and dates are samples.'),
  'pilk': ('banner studio', 'My own banner studio: one idea delivered in 26 sizes', 'The business, the offer, the prices, sign-off on every page. Design and code with Claude.', 'Live, taking first requests.'),
- 'cosmetics': ('online store', 'Online store redesign: choose by scent or by hair type', 'The review of the live site, the concept, sign-off on every screen. Theme code with Claude.', 'Working theme. Independent concept, not tested.'),
+ 'cosmetics': ('online store', 'Cosmetics store redesign: a dessert menu of scrubs, one page per job', 'The review of the live store, the concept, sign-off on every page. Site and theme code with Claude.', 'Concept site online and a working Shopify theme. Not tested with shoppers.'),
  'manguarvutid': ('gaming-PC store', 'Gaming-PC store redesign: pick a game, get a PC', 'The first-screen sketch and the decisions. Theme code with Claude.', 'Working theme with sample data. Not tested.'),
  'restart': ('repair service', 'Laptop repair service: booking built around one price', 'The flow and the Figma design, by hand. Built as a site with Claude.', 'Study project.'),
 }
@@ -275,7 +275,7 @@ ROLE = {
  'bolt': ('UX audit of eight pages, page structure and content, visual direction in Bolt’s style, prototype review.', 'Prototype built with AI-assisted coding using Claude.'),
  'tallink': ('Campaign idea, offer structure, copy in Estonian and English, art direction across formats.', 'Landing page, film and print files produced with AI-assisted tools (Claude).'),
  'pilk': ('Business model, service offer and pricing, page briefs, review of every page.', 'Brand, design and code developed with Claude.'),
- 'cosmetics': ('UX review of the live store, shelf logic by scent and hair type, product-page structure, screen review.', 'Shopify theme built with AI-assisted coding using Claude.'),
+ 'cosmetics': ('UX review of the live store, the dessert-menu concept, page structure, sign-off on every page.', 'Concept site and Shopify theme built with AI-assisted coding using Claude.'),
  'manguarvutid': ('First-screen sketch, picker logic, catalogue and product-page structure, success metrics.', 'Shopify theme built with AI-assisted coding using Claude.'),
  'restart': ('User flow, interface copy and UI design in Figma.', 'Built as a working site with AI-assisted coding using Claude.'),
 }
@@ -284,7 +284,7 @@ LEADS = {
  'bolt': 'Every question a first-time visitor brings to bolt.eu ends in the same QR code. I redesigned four pages in Bolt’s own style so that each one answers first.',
  'tallink': 'A Christmas campaign concept for Tallink. December is noise, and a ferry is the one place where it cannot reach you for a day.',
  'pilk': 'A small banner studio I am starting in Tallinn. Its site has to prove in one scroll that one idea survives every ad size.',
- 'cosmetics': 'A redesign concept for a store with a very large range: it asks the buyer’s question first and sorts the shelf by the answer.',
+ 'cosmetics': 'A redesign concept for Organic Shop, natural cosmetics from Tallinn: a dessert-menu site where every page does one job, and a working Shopify theme for the real store.',
  'manguarvutid': 'A redesign concept for a gaming-PC shop in Tallinn: say what you play, and the shop does the comparing.',
  'restart': 'A laptop repair service designed for a UX course. The real task was removing the fear of an open-ended bill.',
 }
@@ -308,11 +308,11 @@ def proof(R, slug):
 LIVE = {'bolt': 'https://lgf5411.github.io/bolt-web-concept/prototype/', 'pilk': 'https://lgf5411.github.io/pilk/', 'tallink': 'https://lgf5411.github.io/Talink/07-maandumisleht/'}
 
 BRIEF = {
- 'lobby': ('Voice lived in one app and music in another.', 'One room for both. Music steps back under speech, and one key silences everything.', 'Version 0.19, in testing with friends.'),
+ 'lobby': ('Voice lived in one app and music in another.', 'One room for both: music steps back under speech, and one key silences everything. Now on a phone too.', 'Version 0.20.1 on Windows, in the browser and on a phone. In testing with friends.'),
  'bolt': ('On eight pages, every rider button opens one QR dialog that knows nothing about you.', 'A fare range for your own route and a map of what is near, in Bolt’s own style.', 'Audit and coded prototype. Not tested with visitors.'),
  'tallink': ('A Christmas offer has to be noticed in the loudest month of the year.', 'One image, the pause sign on the water, carried across web, film, banners and print.', 'Unofficial concept. Prices and dates are samples.'),
  'pilk': ('One banner is never one: every platform asks for its own size.', 'The first screen shows one idea turning into 26 sizes, with your own headline in it.', 'Live and taking first requests. No paying clients yet.'),
- 'cosmetics': ('Two hundred similar jars, sorted by product line.', 'Scrubs are chosen by scent, hair care by hair type, and you can buy from the first screen.', 'Working Shopify theme. Not tested with shoppers.'),
+ 'cosmetics': ('Ninety-six similar jars, and pages that try to sell all of them at once.', 'A dessert menu: wash, scrub, melt. One page, one job, and a whole ritual is one button.', 'A 107-page concept site online and a working Shopify theme. Not tested with shoppers.'),
  'manguarvutid': ('Buyers know their game. The catalogue answers in part numbers.', 'Four choices, then the cheapest PC that manages it comes first.', 'Working theme with sample data. Not tested with buyers.'),
  'restart': ('Nobody can price a repair before seeing the laptop.', 'Promise the one honest number: diagnostics cost 20 €.', 'Study project. The service is invented.'),
 }
@@ -360,10 +360,10 @@ def build_cases():
       [('user','Role','Idea, product decisions, UX, UI canvases, testing. Code written with Claude under my direction.'),
        ('cal','When','November 2026, ongoing'),
        ('tool','Built with','Design canvases, Svelte, Tauri, Rust voice engine, Supabase'),
-       ('pulse','Status','Version 0.19, in testing with friends'),
+       ('pulse','Status','Version 0.20.1, in testing with friends'),
        ('chat','Who did what','Me: the idea, every product decision, the design canvases, testing with friends. Claude: the code')],
       ext('https://lobby-voice.online', 'Visit lobby-voice.online', 'go fill'),
-      vid(R, 'lobby/call', alt='Lobby call screen: four friends as pixel beetles in a night forest, a track playing in the header, call chat below'),
+      vid(R, 'lobby/x-call', alt='Lobby call screen: four friends as pixel beetles in an evening forest, a track playing in the header, call chat below'),
       [
        sec('01','The question', body_('Voice in one app, music in another.',
          'My friends and I play in the evenings from Ukraine, the Baltics and Finland. We talked in one program and each of us kept music in a different one. Nobody heard the same track, and when the music was loud, it fought with the voices.',)),
@@ -384,11 +384,24 @@ def build_cases():
          fig(img(R,'lobby/chat','A chat with a photo, a zip archive with a Download button and a reply to an earlier message'), '<b>Chats.</b> Photos, files and replies, the same on every computer you sign in on.', '') +
          fig(img(R,'lobby/terrarium','Terrarium: a collection of pixel beetles with rarity levels'), '<b>Terrarium.</b> Minutes spent in calls with friends earn beetles. Everything can be earned for free.', '') +
          '</div>'),
-       sec('04','In numbers', nums([
-         ('cal','24 days','from the first call by link to version 0.19 (7 November to 1 December 2026)'),
+       sec('04','On a phone', body_('The same app, rebuilt for one hand.',
+         'In December Lobby got a phone version in the browser. Nothing was simply shrunk: there are no bottom tabs, servers sit in a strip of circles on the home screen, a long press opens the actions on a message, and the red Leave button keeps its distance from the microphone.',
+         '<p class="small">The phone layout was drafted with AI from my desktop canvases. I went through it screen by screen and decided what stays.</p>')
+         + '<div class="trio">' +
+         fig(img(R,'lobby/x-pmain','Phone home screen: servers as a strip of circles, friends, Terrarium, chats, and the running call in a bar at the bottom', 'phone', w=786, h=1528), '<b>Home.</b> Servers as circles, then friends and chats. A running call waits in a bar at the bottom.', '') +
+         fig(img(R,'lobby/x-pcall','Phone call screen: four friends in the evening forest, the track on top, controls at thumb height', 'phone', w=786, h=1528), '<b>Call.</b> The forest, the shared track on top, controls at thumb height.', '') +
+         fig(img(R,'lobby/x-pclutch','Clutch on a phone: the scene dims, a card counts down fifteen seconds of silence for everyone', 'phone', w=786, h=1528), '<b>Clutch.</b> One press: fifteen seconds of silence for everyone, counted down on the stage.', '') +
+         '</div>'),
+       sec('05','The website', body_('A website that turns into evening as you scroll.',
+         'Game nights start when the sun goes down, so the first screen of lobby-voice.online does too: scroll, and the sky over the call goes from afternoon to night while a friend joins by link and someone presses Clutch. The main button knows your system: Windows gets Download, everything else gets Open in browser.',
+         '<p class="small">I chose the evening concept and approved the pages in English and Russian. Built with AI-assisted coding.</p>')
+         + fig(vid(R, 'lobby/x-site', alt='lobby-voice.online: while the page scrolls, the sky over a Lobby call goes from afternoon to sunset to night'), '<b>lobby-voice.online.</b> Afternoon to night in one scroll.')),
+       sec('06','In numbers', nums([
+         ('cal','29 days','from the first call by link to version 0.20.1 with a phone version (7 November to 6 December 2026)'),
+         ('phone','3','ways in: a Windows app, the browser and a phone'),
          ('globe','7','interface languages: English, Estonian, Ukrainian, Russian, Polish, Latvian, Lithuanian'),
        ]) + '<p class="note" data-r>These are facts about the build, not about users. Lobby is tested by a small group of friends, and I have no usage statistics worth showing yet.</p>'),
-       sec('05','What I learned', body_('A product is mostly decisions nobody sees.',
+       sec('07','What I learned', body_('A product is mostly decisions nobody sees.',
          'When voice over WebRTC started to stutter, I had the delay measured and moved to our own engine and relay. When the build drifted from my drawings, I sent it back until it matched. Most of my time went into choices like these, not into screens.',)),
       ],
       'Lobby: a voice app for playing with friends, with shared music that steps back when someone speaks. Product and UX case by Andrii Shnayder.')
@@ -465,7 +478,7 @@ def build_cases():
        ('pulse','Status','Live and taking first requests. No paying clients yet; the examples on the site are invented businesses and say so'),
        ('chat','Who did what','Me: the business, the offer, the prices, the brief and sign-off for every page. Claude: design proposals, the brand, the code')],
       ext('https://lgf5411.github.io/pilk/', 'Open the live site', 'go fill'),
-      '<div class="duo">' + vid(R, 'pilk/morph', alt='Pilk home page: while the page scrolls, one banner changes shape from a medium rectangle to a leaderboard, a square post, a story and a billboard, then spreads into all 26 sizes') + img(R, 'pilk/m', 'The same page on a phone', 'phone', ' data-par="46"', w=780, h=1688) + '</div>',
+      '<div class="duo">' + vid(R, 'pilk/morph', alt='Pilk home page: while the page scrolls, one banner changes shape from a medium rectangle to a leaderboard, a square post, a story and a billboard, then spreads into all 26 sizes') + img(R, 'pilk/m7', 'The same page on a phone', 'phone', ' data-par="46"', w=786, h=1528) + '</div>',
       [
        sec('01','The question', body_('One banner is never one banner.',
          'A café makes a nice square post. Then Google wants a 728 × 90 strip, Instagram wants a story, and the printer wants a poster. The same picture gets squeezed, the headline stops fitting, the button disappears.',)),
@@ -524,40 +537,45 @@ def build_cases():
 
     # ---------------- Organic Shop
     case('cosmetics',
-      'Organic Shop makes natural cosmetics in Tallinn and sells a very large range. A shelf of two hundred similar jars and bottles is hard to choose from, so in my redesign concept the store asks the buyer’s question first and sorts the shelf by the answer.',
-      [('user','Role','Solo and self-initiated: UX review of the live site, concept, UI. Theme code written with Claude under my direction'),
-       ('cal','When','October to November 2026'),
-       ('tool','Built with','Shopify theme (Liquid, CSS, JavaScript), Figma. AI: Claude'),
-       ('flag','Status','Independent concept, not affiliated with Organic Shop. Built as a working theme with the store’s real products'),
-       ('chat','Who did what','Me: the review, the concept, sign-off on every screen. Claude: the theme code')],
       '',
-      '<div class="duo apart">' + img(R, 'cosmetics/os-home', 'Organic Shop concept, home page: a seasonal scrub banner, the menu and the shelf of signature scrubs', w=1440, h=900) + img(R, 'cosmetics/os-pdp-m', 'The product page on a phone', 'phone', ' data-par="46"', w=390, h=844) + '</div>',
+      [('cal','When','October to December 2026'),
+       ('tool','Built with','Static site (HTML, CSS, JavaScript), Shopify theme (Liquid), Figma'),
+       ('flag','Status','Independent concept, not affiliated with Organic Shop. The concept site is online; the theme runs in a test store')],
+      ext('https://lgf5411.github.io/Organic-shop/', 'Open the concept site', 'go fill'),
+      '<div class="duo">' + vid(R, 'cosmetics/sc-home', alt='Organic Shop concept, first screen: one dessert scrub at a time with a ritual set of three products beside it; the page changes colour with each flavour') + img(R, 'cosmetics/sc-pdp-m', 'A product page on a phone', 'phone', ' data-par="46"', w=786, h=1528) + '</div>',
       [
-       sec('01','The question', body_('The store is sorted by product line. I think people arrive with a wish.',
-         'My assumption: few people arrive looking for “the Fig &amp; Rosehip line”. They want a scrub that smells of mango, or a shampoo for oily hair. The catalogue knows the answer, but the visitor has to translate the wish into the store’s language first.',
-         '<p class="small">This is a view from outside. The brand knows what I cannot: what sells, what is returned, what its buyers search for. I would begin with that data and with what already works on the live site.</p>')),
-       sec('02','The shelf', body_('“Pick your flavour.” Scrubs are bought by scent, shampoo by hair type.',
-         'Organic Shop makes natural cosmetics in Tallinn. Its best-known product is a body scrub that comes in a couple of dozen flavours, and my hypothesis is that people choose a scrub by scent before formula. So the scrub shelf switches by scent, and the page takes the colour of the jar.',
-         'For hair the question is different, so that part of the store starts from a sentence the visitor finishes: “My hair is oily”. The store’s real products and names are used throughout, so the concept can be judged as a store and not as a poster.')
+       sec('01','The question', body_('The store is sorted by product line. People arrive with a wish.',
+         'My assumption: few people come looking for “the Fig &amp; Rosehip line”. They want a scrub that smells of mango, something for dry skin, a gift. The range is large and its pages try to show all of it at once, so the visitor has to do the sorting.',
+         '<p class="small">This is a view from outside. The brand knows what I cannot: what sells, what is returned, what its buyers search for. I would begin with that data.</p>')),
+       sec('02','The dessert menu', body_('Wash, scrub, melt: a ritual instead of a catalogue.',
+         'The brand’s best-known scrubs smell like desserts, so the site reads like a dessert menu. The first screen serves one dessert at a time with a ritual set beside it: the scrub, a wash and a cream that go with it, and one button for all three. Further down, three courses take one screen each.',
+         'Every page has one job: a shelf helps you choose, a product page helps you decide, a guide answers one question. 107 pages in all: the home, the whole shop, six shelves, 96 product pages, guides and help.')
+         + fig(vid(R,'cosmetics/sc-home', alt='The first screen changes from Gingerbread to Matcha Mojito to Raspberry; the colour, the jar and the ritual set change together'), '<b>First screen.</b> One dessert at a time. The ritual set on the right adds three products with one button.') +
+         '<div class="pair">' +
+         fig(img(R,'cosmetics/sc-menu','The scrub course of the dessert menu: a pineapple scrub, three scrubs with prices and Add, and a link to all scrubs', w=1600, h=1000), '<b>Three courses.</b> Wash, scrub, melt: one screen each, a handful of products each.', '') +
+         fig(img(R,'cosmetics/sc-shelf','Body scrubs shelf: “Your skin feels” filters — dry, rough, dull, firmness, seasonal — above 27 products', w=1600, h=1000), '<b>Shelf by skin need.</b> “Your skin feels: dry, rough, dull…” sorts the shelf in the buyer’s words.', '') +
+         '</div>' +
+         '<div class="duo">' + img(R,'cosmetics/sc-pdp','Product page for the blackberry scrub: price, quantity, Add to bag, where it is made, delivery and the 14-day return under the button', w=1600, h=1000) + img(R,'cosmetics/sc-home-m','The first screen on a phone', 'phone', ' data-par="46"', w=786, h=1528) + '</div>'),
+       sec('03','The Shopify theme', body_('The same thinking, as a theme for the real store.',
+         'Alongside the concept site I worked on a Shopify theme with the store’s real products: scrubs chosen by scent, hair care by hair type, a routine bought with one button, and stock, delivery and returns next to Add to bag.')
          + fig(img(R,'cosmetics/os-flavour','“Pick your flavour”: mango, matcha mojito, raspberry, coconut, bellini, coffee, with the chosen jar and Add to bag', 'fl', w=1440, h=790), '<b>Pick your flavour.</b> Six scents as the menu; the jar, the name, the price and the button change with the choice.') +
          '<div class="pair">' +
-         fig(img(R,'cosmetics/os-catalog','Body scrubs catalogue: 28 products, a price filter, sorting, Add on every card', 'r', w=1440, h=1020), '<b>Catalogue.</b> 28 scrubs, price filter, sorting and Add on every card. Under the grid, a short guide to choosing between sugar and salt.', '') +
-         fig(img(R,'cosmetics/os-pdp','Product page for the mango scrub: size, price, Add to bag, delivery and returns, then what it does, who it is for and why this one', 'pd', w=1440, h=1340), '<b>Product page.</b> What it does, who it is for, why this one. Delivery and returns sit under the button, not in the footer.', '') +
-         '</div>' +
-         '<div class="pair">' +
+         fig(img(R,'cosmetics/os-pdp','Theme product page for the mango scrub: size, price, Add to bag, delivery and returns, then what it does, who it is for and why this one', 'pd', w=1440, h=1340), '<b>Product page.</b> What it does, who it is for, why this one.', '') +
          fig(img(R,'cosmetics/organic-hair','Hair: the hero reads “My hair is oily”, with hair types to choose from', w=1440, h=900), '<b>Hair.</b> The sentence is the menu: oily, damaged, thinning, normal, coloured.', '') +
-         fig(img(R,'cosmetics/organic-routine','Three products of one line as steps 1, 2 and 3, with one button that adds all of them', 'r', w=1440, h=1020), '<b>One routine, one button.</b> Shampoo, conditioner and mask as steps 1, 2, 3; one button adds all three.', '') +
          '</div>'),
-       sec('03','What I decided', steps([
-         ('The menu is the buyer’s own words', 'Scents for scrubs, hair types for hair care. Product lines stay, one level down.'),
-         ('The button is on the first screen', 'The chosen jar comes with its size, its price and Add to bag, so choosing and buying are one step.'),
-         ('A product page answers three questions', 'What it does, who it is for, why this one. Then how to use it and the questions people ask.'),
-         ('Doubts are answered next to the button', 'Stock, delivery and the 14-day return sit under Add to bag, not in the footer.'),
-         ('A routine is one purchase', 'Shampoo, conditioner and mask from one line are steps 1, 2, 3 with a single button.'),
-         ('Text that helps search and people at once', 'A short guide under the catalogue grid (sugar or salt, how to use a scrub) instead of a block of keywords.'),
-       ]) + '<p class="note" data-r>The concept has not been tested with shoppers or shown to the company. The next honest step would be five people and one task: “find a scrub you would buy as a gift”.</p>'),
+       sec('04','What I decided', steps([
+         ('One page, one job', 'A shelf helps you choose, a product page helps you decide, a guide answers one question. Nothing tries to do all three.'),
+         ('The menu speaks the buyer’s language', 'Desserts and scents for scrubs, skin needs for shelves, hair types for hair care. Product lines stay, one level down.'),
+         ('A ritual is one purchase', 'Wash, scrub and melt come as a set with one button, on the first screen and on the product page.'),
+         ('The button is on the first screen', 'The jar comes with its size, its price and Add to bag, so choosing and buying are one step.'),
+         ('Doubts are answered next to the button', 'Where it is made, delivery, the 14-day return: under Add to bag, not in the footer.'),
+         ('Text that helps search and people at once', 'Short guides and real questions with answers instead of a block of keywords.'),
+       ])),
+       sec('05','What is real and what is not', body_('A concept should say what is a sample.',
+         'The products, their names and packshots are the brand’s own. Prices come from a test copy of the store, and product descriptions are written from a template by product type; both would have to come from the company before anything went live.',
+         'Neither the site nor the theme has been tested with shoppers or shown to the company. The next honest step would be five people and one task: “find a scrub you would buy as a gift”.')),
       ],
-      'Organic Shop: an unofficial redesign concept where scrubs are chosen by scent and hair care by hair type. Case by Andrii Shnayder.')
+      'Organic Shop: an unofficial redesign concept, a dessert-menu site where every page does one job, and a working Shopify theme. Case by Andrii Shnayder.')
 
     # ---------------- Mänguarvutid
     case('manguarvutid',

@@ -5,7 +5,8 @@ so facts never drift between the two. Run from the site root, after tools/build.
     python3 tools/build_flow.py                    -> the site root: index, shop, beauty, work/*, about, 404
     python3 tools/build_flow.py --standalone DIR   -> DIR/  (a self-contained copy, e.g. for a preview)
 
-Version 5 stays in v5/ (noindex) for comparison."""
+Version 5 stays in v5/ (noindex) for comparison. Since 2026-12-06 the root belongs to version 7 (tools/build7.py)
+and Liquid is built into v6/ with:  python3 tools/build_flow.py --into v6"""
 import os, re, sys, json, shutil, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build as B
@@ -24,7 +25,7 @@ INK = {
  'manguarvutid': ('#2a4fa6', '#86a4f4', '#c6d6fb'),
  'restart': ('#435d7c', '#97adc8', '#c3d6ee'),
 }
-OUT, SHARED, STANDALONE = '', '', False
+OUT, SHARED, STANDALONE, NOINDEX = '', '', False, False
 
 HEAD_JS = ("(function(d){d.classList.add('js','motion-ready');var q=location.search,s=null;try{s=localStorage.getItem('motion-pref')}catch(e){}"
            "var soft=/[?&]motion=reduce/.test(q)||(s==='reduce'&&!/[?&]motion=full/.test(q));if(soft)d.classList.add('motion-soft');"
@@ -107,6 +108,7 @@ def flow_page(R, path, title, desc, body, tone='', current=''):
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://lgf5411.github.io/Portfolia/assets/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
+{'<meta name="robots" content="noindex">' if NOINDEX else ''}
 <meta name="theme-color" content="#f4fcf9">
 <link rel="icon" href="{R}favicon.svg" type="image/svg+xml">
 <link rel="preload" href="{R}assets/fonts/fraunces-latin-full-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -258,8 +260,14 @@ def build_404_flow():
     flow_page(R, '404.html', 'Not found · Andrii Shnayder', 'Page not found.', body)
 
 def main():
-    global OUT, SHARED, STANDALONE
-    ap = argparse.ArgumentParser(); ap.add_argument('--standalone'); a = ap.parse_args()
+    global OUT, SHARED, STANDALONE, NOINDEX
+    ap = argparse.ArgumentParser(); ap.add_argument('--standalone'); ap.add_argument('--into'); a = ap.parse_args()
+    if a.into:   # since 2026-12-06 Liquid lives in v6/ for comparison; the root belongs to version 7 (tools/build7.py)
+        OUT, SHARED, NOINDEX = a.into.rstrip('/'), '../', True
+        B.page = flow_page
+        build_home_flow(); build_home_flow('shop'); build_home_flow('beauty')
+        B.build_cases(); B.build_about()
+        print('built', OUT); return
     if a.standalone:
         OUT, SHARED, STANDALONE = a.standalone.rstrip('/'), '', True
         if os.path.abspath(OUT) in (os.getcwd(), os.path.dirname(os.getcwd())): sys.exit('--standalone needs a folder of its own')

@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /login
-Disallow: /ru/login
-Sitemap: https://lobby-voice.online/sitemap.xml
