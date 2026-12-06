@@ -21,6 +21,11 @@ ICONS = {
  'note':'<path d="M9 18V6l10-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="16" r="2.500"/>',
  'phone':'<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>', 'print':'<path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5a1 1 0 0 1-1 1h-2"/><rect x="7" y="14" width="10" height="6"/>',
  'eye':'<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.500"/>',
+ 'bot':'<path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
+ 'radio':'<path d="M4.900 19.100C1 15.200 1 8.800 4.900 4.900M7.800 16.200c-2.300-2.300-2.300-6.100 0-8.500M16.200 7.800c2.300 2.300 2.300 6.100 0 8.500M19.100 4.900C23 8.800 23 15.100 19.100 19"/><circle cx="12" cy="12" r="2"/>',
+ 'cloud':'<path d="M17.500 19H9a7 7 0 1 1 6.710-9h1.790a4.500 4.500 0 1 1 0 9z"/>',
+ 'userx':'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m17 8 5 5M22 8l-5 5"/>',
+ 'zoom':'<path d="M15 3h6v6M21 3l-7 7M3 21l7-7M9 21H3v-6"/>',
 }
 def ico(n): return f'<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">{ICONS[n]}</svg>'
 def ext(href, text, cls="go"):
@@ -267,6 +272,10 @@ def steps(items):
     return '<ol class="steps">' + ''.join(f'<li data-r style="--i:{i%2}"><span class="n">{i+1}</span><h3>{h}</h3><p>{t}</p></li>' for i, (h, t) in enumerate(items)) + '</ol>'
 def nums(items):
     return '<ul class="nums">' + ''.join(f'<li data-r style="--i:{i}"><b>{ico(ic)}{v}</b><span>{t}</span></li>' for i, (ic, v, t) in enumerate(items)) + '</ul>'
+def nos(items):
+    return '<ul class="nos">' + ''.join(f'<li data-r style="--i:{i%2}">{ico(ic)}<h3>{h}</h3><p>{t}</p></li>' for i, (ic, h, t) in enumerate(items)) + '</ul>'
+def zoom_hint():
+    return f'<p class="zh">{ico("zoom")}<span class="f">Click a screen to open it full size.</span><span class="c">Tap a screen to open it full size.</span></p>'
 def fig(inner, cap, cls="full"):
     return f'<figure class="{cls}" data-r="media">{inner}<figcaption>{cap}</figcaption></figure>' if cls else f'<figure data-r="media">{inner}<figcaption>{cap}</figcaption></figure>'
 
@@ -366,7 +375,8 @@ def build_cases():
       vid(R, 'lobby/x-call', alt='Lobby call screen: four friends as pixel beetles in an evening forest, a track playing in the header, call chat below'),
       [
        sec('01','The question', body_('Voice in one app, music in another.',
-         'My friends and I play in the evenings from Ukraine, the Baltics and Finland. We talked in one program and each of us kept music in a different one. Nobody heard the same track, and when the music was loud, it fought with the voices.',)),
+         'My friends and I play in the evenings from Ukraine, the Baltics and Finland. We talked in one program and each of us kept music in a different one. Nobody heard the same track, and when the music was loud, it fought with the voices.',
+         'So the aim is narrow on purpose: the best place for a group of 5 to 30 friends to play together, not a copy of Discord.',)),
        sec('02','What I decided', steps([
          ('Music is synced, not streamed', 'Each person’s app plays the track itself. Lobby only sends “which track, which second, playing or paused”. No extra lag, nothing is rebroadcast, and when someone speaks, the music fades down by itself.'),
          ('Clutch: one key, fifteen seconds of silence', 'In the decisive moment of a round one press mutes the music for everybody. It comes back on its own, so nobody has to remember to turn it on again.'),
@@ -375,16 +385,25 @@ def build_cases():
          ('The game gets the key press first', 'Hotkeys listen without intercepting, so a key bound in Lobby still works in the game. Side mouse buttons are supported.'),
          ('Unfinished things stay visible', 'What is not ready keeps its place in the interface with a “Soon” label. I would rather show the plan than hide half the product.'),
        ]) ),
-       sec('03','The screens',
+       sec('03','What I said no to', body_('Four things Lobby will not do.',
+         'What gets built first follows one question: what still makes my friends keep Discord open “just in case”? So replies to messages and the phone version came first.')
+         + nos([
+           ('bot', 'Bots, threads and a big shop', 'Discord has these at a scale a small app can’t match. The effort goes into the call itself.'),
+           ('radio', 'Internet radio', 'Anyone can add a station to the open catalogue, and every listener would connect to it directly, showing it their IP address.'),
+           ('cloud', 'SoundCloud', 'Its terms don’t allow its tracks in one shared queue with other services.'),
+           ('userx', 'Guests on servers', 'Servers are invite-only and need an account. A call by link still works without one.'),
+         ])),
+       sec('04','The screens',
+         zoom_hint() +
+         fig(img(R,'lobby/server','A server: rooms in categories, role badges in messages, slow mode and pinned messages in the header, members grouped by role'), '<b>Servers.</b> Rooms in categories, roles with colours, pinned messages and slow mode for busy rooms.') +
+         fig(img(R,'lobby/chat','A chat with a photo, a zip archive with a Download button and a reply to an earlier message'), '<b>Chats.</b> Photos, files and replies, the same on every computer you sign in on.') +
+         fig(img(R,'lobby/hybrid','A call inside a one-to-one chat: the forest scene on top, the conversation with a photo below'), '<b>A call inside a chat.</b> The call sits on top of the conversation, so messages and photos stay in reach.') +
+         fig(img(R,'lobby/levels','Server levels: level 4 of 10, progress from voice, messages and new members, and what each level unlocks'), '<b>Levels.</b> A server levels up from voice talks, messages and new members. Each of ten levels unlocks something for everyone.') +
          '<div class="pair">' +
          fig(img(R,'lobby/day','The same call in daylight: five friends, light theme'), '<b>Day.</b> The forest follows the local time, so the same call looks different at noon and at midnight.', '') +
-         fig(img(R,'lobby/hybrid','A call inside a one-to-one chat: the forest scene on top, the conversation with a photo below'), '<b>A call inside a chat.</b> The call sits on top of the conversation, so messages and photos stay in reach.', '') +
-         fig(img(R,'lobby/server','A server: rooms in categories, role badges in messages, slow mode and pinned messages in the header, members grouped by role'), '<b>Servers.</b> Rooms in categories, roles with colours, pinned messages and slow mode for busy rooms.', '') +
-         fig(img(R,'lobby/levels','Server levels: level 4 of 10, progress from voice, messages and new members, and what each level unlocks'), '<b>Levels.</b> A server levels up from voice talks, messages and new members. Each of ten levels unlocks something for everyone.', '') +
-         fig(img(R,'lobby/chat','A chat with a photo, a zip archive with a Download button and a reply to an earlier message'), '<b>Chats.</b> Photos, files and replies, the same on every computer you sign in on.', '') +
          fig(img(R,'lobby/terrarium','Terrarium: a collection of pixel beetles with rarity levels'), '<b>Terrarium.</b> Minutes spent in calls with friends earn beetles. Everything can be earned for free.', '') +
          '</div>'),
-       sec('04','On a phone', body_('The same app, rebuilt for one hand.',
+       sec('05','On a phone', body_('The same app, rebuilt for one hand.',
          'In December Lobby got a phone version in the browser. Nothing was simply shrunk: there are no bottom tabs, servers sit in a strip of circles on the home screen, a long press opens the actions on a message, and the red Leave button keeps its distance from the microphone.',
          '<p class="small">The phone layout was drafted with AI from my desktop canvases. I went through it screen by screen and decided what stays.</p>')
          + '<div class="trio">' +
@@ -392,16 +411,16 @@ def build_cases():
          fig(img(R,'lobby/x-pcall','Phone call screen: four friends in the evening forest, the track on top, controls at thumb height', 'phone', w=786, h=1528), '<b>Call.</b> The forest, the shared track on top, controls at thumb height.', '') +
          fig(img(R,'lobby/x-pclutch','Clutch on a phone: the scene dims, a card counts down fifteen seconds of silence for everyone', 'phone', w=786, h=1528), '<b>Clutch.</b> One press: fifteen seconds of silence for everyone, counted down on the stage.', '') +
          '</div>'),
-       sec('05','The website', body_('A website that turns into evening as you scroll.',
+       sec('06','The website', body_('A website that turns into evening as you scroll.',
          'Game nights start when the sun goes down, so the first screen of lobby-voice.online does too: scroll, and the sky over the call goes from afternoon to night while a friend joins by link and someone presses Clutch. The main button knows your system: Windows gets Download, everything else gets Open in browser.',
          '<p class="small">I chose the evening concept and approved the pages in English and Russian. Built with AI-assisted coding.</p>')
          + fig(vid(R, 'lobby/x-site', alt='lobby-voice.online: while the page scrolls, the sky over a Lobby call goes from afternoon to sunset to night'), '<b>lobby-voice.online.</b> Afternoon to night in one scroll.')),
-       sec('06','In numbers', nums([
+       sec('07','In numbers', nums([
          ('cal','29 days','from the first call by link to version 0.20.1 with a phone version (7 November to 6 December 2026)'),
          ('phone','3','ways in: a Windows app, the browser and a phone'),
          ('globe','7','interface languages: English, Estonian, Ukrainian, Russian, Polish, Latvian, Lithuanian'),
        ]) + '<p class="note" data-r>These are facts about the build, not about users. Lobby is tested by a small group of friends, and I have no usage statistics worth showing yet.</p>'),
-       sec('07','What I learned', body_('A product is mostly decisions nobody sees.',
+       sec('08','What I learned', body_('A product is mostly decisions nobody sees.',
          'When voice over WebRTC started to stutter, I had the delay measured and moved to our own engine and relay. When the build drifted from my drawings, I sent it back until it matched. Most of my time went into choices like these, not into screens.',)),
       ],
       'Lobby: a voice app for playing with friends, with shared music that steps back when someone speaks. Product and UX case by Andrii Shnayder.')

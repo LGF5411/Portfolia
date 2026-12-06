@@ -331,7 +331,7 @@ def page(R, path, title, desc, body, tone='', current='', home=False):
 <link rel="icon" href="{R}favicon.svg" type="image/svg+xml">
 <link rel="preload" href="{R}assets/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{R}assets/fonts/newsreader-latin-wght-italic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{R}assets/css/v7.css?v=72">
+<link rel="stylesheet" href="{R}assets/css/v7.css?v=73">
 <script>{HEAD_JS}</script>
 </head>
 <body>
@@ -359,7 +359,7 @@ def page(R, path, title, desc, body, tone='', current='', home=False):
     <p>© 2026 Andrii Shnayder · Tallinn</p>
   </div>
 </div></footer>
-<script src="{R}assets/js/v7.js?v=72" defer></script>
+<script src="{R}assets/js/v7.js?v=73" defer></script>
 </body>
 </html>
 '''
