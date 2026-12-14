@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lobby — Andrii Shnayder</title>
+<meta name="description" content="Designing shared music, voice controls and an explicit guest invitation flow for Lobby.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
+<link rel="preload" href="assets/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="portfolio.css"><script defer src="portfolio.js"></script></head>
+<body id="top">
+<a class="skip" href="#story">Skip to case</a>
+<header><a class="brand" href="index.html"><img alt="" src="mark.svg" width="38" height="38">Andrii Shnayder</a>
+<nav><a href="index.html#work">Work</a><a href="index.html#about">About</a><a href="Andrii-Shnayder-CV.pdf" target="_blank">CV ↗</a></nav>
+<a class="smallcv" href="Andrii-Shnayder-CV.pdf">CV ↗</a><a href="#contact" class="pill">Get in touch <span>↗</span></a></header>
+<main class="story" id="story"><a class="back" href="index.html#work">← Selected work</a>
+ <div class="over">01 &nbsp; / &nbsp; Lobby</div><h1>How can we hear the same song and still talk?</h1>
+ <div class="facts"><div><b>My role</b>Product concept, interaction design, UI and testing with friends</div><div><b>Project status</b>Independent product · Windows and web · In testing</div></div>
+ <figure><a href="assets/en-pc-2.webp" target="_blank"><img loading="lazy" src="assets/en-pc-2.webp" alt="The group call keeps the current track visible above the conversation"></a><figcaption>The group call keeps the current track visible above the conversation · Open full size ↗</figcaption></figure>
+<h2>One evening, two apps</h2><p>My friends and I play together from Ukraine, the Baltics and Finland. We shared a voice call, but everyone had their own music playing. We couldn’t hear the same track together, and loud passages covered up what people said.</p>
+<p>I designed one room for a small group of friends. Everyone can add to a shared queue. Each device plays the same track locally, with Lobby keeping the playback position in sync.</p>
+<a class="pill" href="https://lobby-voice.online/" target="_blank" rel="noopener">Open Lobby ↗</a>
+<h2>Two different reasons to turn the music down</h2>
+<p>Ordinary conversation needs quieter music. A tense moment in a game needs silence. I gave those situations separate controls so nobody has to keep reaching for a volume slider.</p>
+<section class="demo sound"><div class="over">Interactive model · No microphone access</div>
+<h3 id="now" aria-live="polite">Music at full volume</h3><div class="level"><i></i></div>
+<div class="choices"><button id="speak" aria-pressed="false">Simulate speech</button><button id="quiet">Clutch · 15s</button><button id="audio" aria-pressed="false">Play sample</button></div>
+<small>Try speaking, then Clutch. The sample melody and volume levels illustrate the behaviour.</small></section>
+<figure><a href="assets/en-pc-13.webp" target="_blank"><img loading="lazy" src="assets/en-pc-13.webp" alt="The music queue opens alongside the call"></a><figcaption>The music queue opens alongside the call · Open full size ↗</figcaption></figure>
+<h2>A link should ask before joining</h2>
+<p>A review of the early invite flow exposed a problem. Opening an outside link could put a guest in a room with their microphone live. I added a confirmation step, even though it costs one more click.</p>
+<ol class="flow"><li>Open invite</li><li>Confirm “Join”</li><li>Enter the call</li></ol>
+<h2>What changed during development</h2><p>The first layout felt too close to Discord. I kept familiar navigation on the left and gave the call its own identity with a pixel forest that follows local time. I prioritised message replies and mobile access over bots and threads.</p><figure><video controls playsinline muted loop preload="metadata" src="assets/work/lobby/x-call.mp4#t=0.1" aria-label="A call in the working interface"></video><figcaption>A call in the working interface</figcaption></figure>
+<h2>What I can verify</h2><p>I built the product with AI-assisted coding and tested it with friends. That gives me a working group call and an initial test group. It leaves an open question about first-time guests. My next test would ask someone outside the group to join and explain exactly when others can hear them.</p><a href="bolt.html" class="nextcase">Next case &nbsp; / &nbsp; Bolt ↗</a></main><footer id="contact"><div><div class="available"><i></i> Available for work</div><h2>Let’s talk<span>.</span></h2>
+<div class="links"><a href="mailto:andruve09s@gmail.com">andruve09s@gmail.com</a><button id="copy">Copy email</button><a href="https://www.linkedin.com/in/andrii-shnayder-a15bb8440/">LinkedIn ↗</a></div>
+<div class="bottom">© Andrii Shnayder <a href="#top">Back to top ↑</a></div></div></footer>
+</body></html>
