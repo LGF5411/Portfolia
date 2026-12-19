@@ -1,0 +1,2186 @@
+// Saar — логика островка.
+// Правила: клик по свёрнутому островку только раскрывает карточку («заглянуть»),
+// программа открывается отдельной кнопкой; задачи лежат стопкой, срочное всплывает само.
+
+const T = window.__TAURI__;
+const invoke = T ? T.core.invoke : async () => null;
+const listen = T ? T.event.listen : async () => {};
+const $ = (s, r = document) => r.querySelector(s);
+const island = $('#island'), compact = $('#compact'), card = $('#card');
+const ring = $('#ring rect'), bubble = $('#bubble'), buddy = $('#buddy');
+const goo = $('#goo'), twins = [[island, $('#g-island')], [bubble, $('#g-bubble')], [buddy, $('#g-buddy')]];
+
+const WIN_W = 760;      // ширина окна из tauri.conf.json — менять вместе
+const TOP = 8;          // отступ капсулы от края экрана (--top в style.css)
+const CARD_W = 680;
+const NAV = [['home', 'grid', 'Home'], ['screen', 'crop', 'Screen'], ['clip', 'clip', 'Clipboard'], ['shelf', 'tray', 'Shelf'], ['note', 'edit', 'Note'], ['text', 'text', 'Text'], ['ai', 'spark', 'AI'], ['weather', 'cloud', 'Weather'], ['pc', 'cpu', 'PC'], ['control', 'sliders', 'Controls'], ['game', 'gamepad', 'Game'], ['settings', 'gear', 'Settings']];
+const WIDTH = { idle: 178, idleWeather: 226, timer: 272, alarm: 304, media: 316, system: 292, mini: 262, notice: 316, rec: 252 };
+const PRESETS = [5, 10, 15, 25, 45, 60];
+const CLAUDE = { id: 'claude', url: 'https://claude.ai/new', name: 'Claude' };
+// Сервисы, которые удобно держать в мини-окне (предлагаются при добавлении в док).
+const WEB_PRESETS = [
+  { id: 'telegram', name: 'Telegram', url: 'https://web.telegram.org/a/' },
+  { id: 'ytmusic', name: 'YouTube Music', url: 'https://music.youtube.com/' },
+  { id: 'spotify', name: 'Spotify', url: 'https://open.spotify.com/' },
+  { id: 'gcal', name: 'Calendar', url: 'https://calendar.google.com/' },
+  { id: 'gmail', name: 'Gmail', url: 'https://mail.google.com/' },
+  { id: 'github', name: 'GitHub', url: 'https://github.com/' },
+];
+
+const store = {
+  get(key, fallback) { try { const v = localStorage.getItem('saar.' + key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
+  set(key, value) { if (persist) { try { localStorage.setItem('saar.' + key, JSON.stringify(value)); } catch {} } },
+};
+let persist = true;
+
+const S = {
+  outs: null, periph: null, periphLast: {}, periphPrev: {},
+  shelf: store.get('shelf', []).filter((f) => f && f.path),   // полка: только пути, сами файлы лежат на своих местах
+  thumbs: {}, shelfSel: [], dropping: 0, dropOpened: false, dragOut: 0, shelfMsg: null,
+  clipImgs: [], clipLast: 'text', cimgMsg: null,   // картинки из буфера: только уменьшенные копии, сами — в памяти программы
+  radios: null, radiosAt: 0, radioDenied: false,
+  notes: loadNotes(), noteCur: store.get('noteCur', null), noteRename: null,   // заметки и списки дел — вкладками
+  clean: null, cleanMsg: '',
+  rec: null, recAudio: store.get('recAudio', true), recLast: null, recBusy: false,   // запись экрана
+  mode: 'compact',   // hidden · compact · open
+  kind: 'idle',      // что показано в капсуле: idle · timer · alarm · media · system · mini · notice
+  page: null,        // страница карточки: null (текущая задача или «дом») · home · new · weather · pc · add · city
+  timers: store.get('timers', []),
+  notices: [],       // важные сообщения (дождь, перегрев): висят, пока не закроешь или не истекут
+  media: null, art: null,
+  current: null,     // id задачи сверху стопки
+  newMin: 15,
+  toast: null,       // короткое системное событие в свёрнутом виде
+  audio: null, power: null,
+  mini: { id: null, title: null, full: false },   // открытое мини-окно (Claude или сервис из дока)
+  dock: store.get('dock', []),                    // закреплённые: {type:'app',path,name,icon} | {type:'web',id,url,name}
+  running: null,     // открытые сейчас программы (для страницы «Закрепить»)
+  city: store.get('city', null),                  // {name, lat, lon}
+  weather: null,     // {stamp, t, feels, code, day, wind, hours[], days[], rainIn}
+  cityError: '',
+  stats: null, cpuHist: [], gpuHist: [],
+  clips: [],         // история буфера обмена: только в памяти, после перезапуска пусто
+  copied: -1,        // какой элемент истории только что скопирован
+  mic: { app: null, muted: null },
+  note: store.get('note', ''), rates: store.get('rates', null), ratesAt: store.get('ratesAt', 0), calc: null, ai: store.get('ai', 'duck'), aiq: store.get('aiq', ''), aiOut: store.get('aiOut', 'mini'),
+  reminders: store.get('reminders', []), remError: false,
+  gameOn: store.get('game', true), game: false, perf: false, perfFail: false, procs: null,
+  auto: null, version: '',
+  clipQuery: '', text: store.get('text', ''), textDone: '', confirm: null,
+};
+
+/* ---------- заметки и списки дел ---------- */
+// Каждая вкладка — заметка (текст) или список дел. Старая единственная заметка становится первой вкладкой.
+function loadNotes() {
+  const list = store.get('notes', null);
+  if (Array.isArray(list) && list.length) return list;
+  return [{ id: 'n1', kind: 'text', title: '', text: store.get('note', ''), items: [] }];
+}
+
+/* ---------- мелочи ---------- */
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const clamp = (p) => Math.max(0, Math.min(1, p || 0));
+function fmt(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}
+const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function today() {
+  const s = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace('.', '');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const deg = (t) => `${t > 0 ? '+' : t < 0 ? '−' : ''}${Math.abs(Math.round(t))}°`;
+const speed = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB/s` : `${Math.round(b / 1024)} KB/s`);
+const saveTimers = () => store.set('timers', S.timers);
+const leftOf = (t) => (t.done ? 0 : t.end ? t.end - Date.now() : t.left);
+const eq = (on, big) => `<span class="eq ${on ? '' : 'off'} ${big ? 'big' : ''}"><i></i><i></i><i></i><i></i><i></i></span>`;
+const favicon = (url) => { try { return `https://www.google.com/s2/favicons?domain=${new URL(url).hostname}&sz=64`; } catch { return ''; } };
+
+/* ---------- погода ---------- */
+// Коды погоды WMO → значок и слова.
+function sky(code, day = 1) {
+  if (code === 0) return [day ? 'sun' : 'moon', 'clear'];
+  if (code <= 2) return [day ? 'cloudsun' : 'moon', 'partly cloudy'];
+  if (code === 3) return ['cloud', 'overcast'];
+  if (code <= 48) return ['fog', 'fog'];
+  if (code <= 57) return ['rain', 'drizzle'];
+  if (code <= 67) return ['rain', 'rain'];
+  if (code <= 77) return ['snow', 'snow'];
+  if (code <= 82) return ['rain', 'showers'];
+  if (code <= 86) return ['snow', 'snowfall'];
+  return ['storm', 'thunderstorm'];
+}
+async function findCity(name) {
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=en`);
+  const hit = ((await r.json()).results || [])[0];
+  return hit ? { name: hit.name, lat: hit.latitude, lon: hit.longitude } : null;
+}
+let weatherBusy = false, rainTold = 0;
+async function loadWeather() {
+  if (weatherBusy) return;
+  weatherBusy = true;
+  try {
+    if (!T && !window.__saarSample) {   // portfolio: live weather for Tallinn
+      S.city = { name: 'Tallinn', lat: 59.437, lon: 24.7536 };
+    } else if (!T) {            // просмотр в браузере: пример
+      S.city = S.city || { name: 'Tallinn' };
+      S.weather = { stamp: Date.now(), t: -2, feels: -6, code: 71, day: 0, wind: 5, hum: 86, press: 1012, rise: '2026-12-18T09:15', set: '2026-12-18T15:20', uv: 0.4, rain: 2.6,
+        hours: [-2, -2, -3, -3, -4, -4, -3, -2].map((t, i) => ({ h: (new Date().getHours() + i) % 24, t, code: i < 3 ? 71 : 3, pp: i < 3 ? 70 : 20, day: 0 })),
+        days: [[71, -5, -1], [3, -6, -2], [0, -9, -4], [73, -4, 0], [3, -2, 1], [61, 0, 3], [2, -3, 1]].map(([code, min, max], i) => ({ d: Date.now() + i * 864e5, code, min, max })), rainIn: null };
+      return;
+    }
+    if (!S.city) {
+      // Город по умолчанию — из часового пояса Windows (Europe/Tallinn → Tallinn); меняется на странице погоды.
+      const guess = (Intl.DateTimeFormat().resolvedOptions().timeZone || '').split('/').pop().replace(/_/g, ' ');
+      S.city = (guess && await findCity(guess)) || null;
+      if (S.city) store.set('city', S.city);
+    }
+    if (!S.city) return;
+    const q = `latitude=${S.city.lat}&longitude=${S.city.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m,surface_pressure`
+      + '&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum'
+      + '&minutely_15=precipitation&timezone=auto&forecast_days=7&forecast_hours=8&forecast_minutely_15=6&wind_speed_unit=ms';
+    const j = await (await fetch('https://api.open-meteo.com/v1/forecast?' + q)).json();
+    if (!j.current) throw new Error(j.reason || 'no data');
+    const H = j.hourly || { time: [] }, D = j.daily || { time: [] }, M = j.minutely_15 || { time: [] };
+    let rainIn = null;
+    const wet = (M.precipitation || []).findIndex((p) => p >= 0.1);
+    if (wet > 0) rainIn = Math.max(5, Math.round((new Date(M.time[wet]) - Date.now()) / 60000));
+    S.weather = {
+      stamp: Date.now(), t: j.current.temperature_2m, feels: j.current.apparent_temperature, code: j.current.weather_code,
+      day: j.current.is_day, wind: j.current.wind_speed_10m, rainIn,
+      hum: j.current.relative_humidity_2m, press: j.current.surface_pressure,
+      rise: (D.sunrise || [])[0], set: (D.sunset || [])[0], uv: (D.uv_index_max || [])[0], rain: (D.precipitation_sum || [])[0],
+      hours: H.time.map((t, i) => ({ h: new Date(t).getHours(), t: H.temperature_2m[i], code: H.weather_code[i], pp: (H.precipitation_probability || [])[i] || 0, day: (H.is_day || [])[i] ?? 1 })),
+      days: D.time.map((t, i) => ({ d: new Date(t).getTime(), code: D.weather_code[i], min: D.temperature_2m_min[i], max: D.temperature_2m_max[i] })),
+    };
+    invoke('note', { text: `weather ok city=${S.city.name} t=${S.weather.t} code=${S.weather.code} hours=${S.weather.hours.length} days=${S.weather.days.length} rainIn=${rainIn}` });
+    // Осадки начнутся в ближайшие полчаса — предупредить (не чаще раза в два часа).
+    if (rainIn != null && rainIn <= 30 && Date.now() - rainTold > 2 * 3600e3) {
+      rainTold = Date.now();
+      notify('rain', S.weather.t <= 0 ? 'snow' : 'rain', `${S.weather.t <= 0 ? 'Snow' : 'Rain'} in ~${rainIn} min`, S.city.name, 20 * 60e3);
+    }
+  } catch (e) {
+    invoke('note', { text: 'weather error ' + e });
+    if (!T && !window.__saarSample) { window.__saarSample = true; weatherBusy = false; return loadWeather(); }
+  } finally {
+    weatherBusy = false; render();
+  }
+}
+
+/* ---------- устройства: куда идёт звук, заряд мыши Logitech ---------- */
+const outIcon = (name) => (/науш|headphone|headset|airpods|buds|гарнитур/i.test(name) ? 'headphones'
+  : /hdmi|monitor|монитор|display|nvidia|amd high|tv\b|телевиз/i.test(name) ? 'monitor' : 'speaker');
+// «Speakers (Realtek(R) Audio)» → крупно «Динамики», мелко «Realtek(R) Audio».
+const outName = (name) => { const m = String(name || '').match(/^(.*?)\s*\((.+)\)\s*$/); return m && m[1] ? [m[1], m[2]] : [name || 'Device', '']; };
+function loadOuts() {
+  if (isDemo || !T) { S.outs = S.outs || [{ id: 'a', name: 'Speakers (Realtek(R) Audio)', default: true }, { id: 'b', name: 'Headphones (PRO X Wireless)', default: false }, { id: 'c', name: 'VG27AQ (NVIDIA High Definition Audio)', default: false }]; render(); return; }
+  invoke('audio_outputs').then((list) => { S.outs = list || []; render(); });
+}
+const kindIcon = (k) => ({ mouse: 'mouse', keyboard: 'keyboard', headset: 'headphones' }[k] || 'bolt');
+const periphPct = (d) => (d.percent != null ? d.percent : ({ full: 100, good: 60, low: 20, critical: 5 }[d.level] ?? null));
+const periphTone = (d) => (d.charging || d.full ? 'charge' : periphPct(d) != null && periphPct(d) <= 15 ? 'low' : '');
+// Батарейка рисуется по проценту: видно уровень, даже не читая цифру.
+function battGlyph(p) {
+  const w = Math.max(2, Math.round(15 * clamp((p ?? 0) / 100)));
+  return `<svg class="batt" width="26" height="14" viewBox="0 0 26 14" aria-hidden="true"><rect x="1" y="1.5" width="20.5" height="11" rx="3.4" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45"/><rect x="22.6" y="5" width="2" height="4" rx="1" fill="currentColor" opacity=".45"/><rect x="3.2" y="3.7" width="${w}" height="6.6" rx="1.8" fill="currentColor"/></svg>`;
+}
+function periphStatus(d) {
+  if (d.stale) return `${icon('moon', 13)}asleep · charge ${Math.max(1, Math.round((Date.now() - d.at) / 60e3))} min ago`;
+  if (d.full) return `${icon('check', 13)}fully charged`;
+  if (d.charging) return `${icon('bolt', 13)}charging`;
+  return `${icon('battery', 13)}${periphPct(d) != null && periphPct(d) <= 15 ? 'time to charge' : 'running on battery'}`;
+}
+function devCard(d) {
+  const p = periphPct(d);
+  return `<div class="dev ${periphTone(d)} ${d.stale ? 'stale' : ''}">
+      <div class="dev-top">${icon(kindIcon(d.kind), 18)}<span class="grow">${esc(d.name)}</span></div>
+      <div class="dev-big"><b>${p != null ? p : '—'}</b><i>%</i>${battGlyph(p)}</div>
+      <div class="dev-bar"><i style="width:${p ?? 0}%"></i></div>
+      <div class="dev-sub">${periphStatus(d)}</div>
+    </div>`;
+}
+// Строка на «Главной»: мышь и её заряд, нажатие — подробно в «Управлении».
+function devRow() {
+  const d = S.periph && S.periph.devices[0];
+  if (!d) return '';
+  const p = periphPct(d);
+  return `<button class="devrow ${periphTone(d)} ${d.stale ? 'stale' : ''}" data-a="page" data-v="control">${icon(kindIcon(d.kind), 16)}<span class="grow">${esc(d.name)}</span>${d.charging ? icon('bolt', 14) : ''}${battGlyph(p)}<b>${p != null ? p + '%' : '—'}</b></button>`;
+}
+listen('peripherals', (e) => {
+  const scan = e.payload || { receivers: 0, devices: [], note: '' };
+  invoke('note', { text: `ui peripherals ${scan.devices.length} ${scan.note}` });
+  if (isDemo) return;
+  const now = Date.now(), seen = {};
+  scan.devices.forEach((d) => { seen[d.name] = true; S.periphLast[d.name] = { ...d, at: now }; });
+  // Мышь уснула и не ответила: показываем последнее значение с пометкой «спит», а не пустоту.
+  const asleep = scan.receivers ? Object.values(S.periphLast).filter((d) => !seen[d.name] && now - d.at < 12 * 3600e3).map((d) => ({ ...d, stale: true })) : [];
+  S.periph = { ...scan, devices: [...scan.devices, ...asleep] };
+  watchPeriph(scan.devices);
+  render();
+});
+function watchPeriph(list) {
+  list.forEach((d) => {
+    const p = periphPct(d), prev = S.periphPrev[d.name];
+    d.warned = prev ? prev.warned : false;
+    if (p != null && p <= 15 && !d.charging && !d.warned) { notify('periph-low', kindIcon(d.kind), d.name, `${p}% — time to charge`, 30 * 60e3); d.warned = true; }
+    if (d.charging || (p != null && p > 20)) d.warned = false;
+    if (prev && !prev.charging && d.charging) toast('bolt', d.name, 'charging', (p ?? 0) / 100);
+    if (prev && !prev.full && d.full) toast('check', d.name, 'charged', 1);
+    S.periphPrev[d.name] = d;
+  });
+}
+
+/* ---------- диски и очистка ---------- */
+function loadClean() {
+  if (isDemo || !T) { S.clean = S.clean || { disks: [{ mount: 'C:', name: '', total: 511e9, free: 61e9, removable: false }, { mount: 'D:', name: 'Games', total: 1000e9, free: 402e9, removable: false }], temp_bytes: 1.32e9, temp_files: 4210, bin: [3.4e8, 27] }; render(); return; }
+  invoke('clean_scan').then((r) => { S.clean = r; render(); }).catch(() => {});
+}
+function cleanHTML() {
+  const c = S.clean;
+  const head = `<div class="sect">${icon('drive', 13)}Disks and space<span class="grow"></span><button class="cap small" data-a="open-uri" data-v="ms-settings:storagesense">${icon('gear', 14)}Clean-up Windows</button><button class="tab" data-a="clean-scan" aria-label="Recount" title="Recount">${icon('restart')}</button></div>`;
+  if (!c) return `${head}<div class="hint pad">${icon('drive', 13)}counting space…</div>`;
+  const disks = c.disks.map((d) => {
+    const used = d.total ? 1 - d.free / d.total : 0, hot = used >= 0.9;
+    return `<div class="disk ${hot ? 'hot' : ''}">${icon(d.removable ? 'upload' : 'drive', 18)}<div class="p-main"><div class="p-head"><span>${esc(d.mount)}${d.name ? ` <small>${esc(d.name)}</small>` : ''}</span><b>${bytes(d.free)} free</b></div><div class="track"><i class="${hot ? 'hot' : ''}" style="width:${Math.round(used * 100)}%"></i></div><small>used ${Math.round(used * 100)}% of ${bytes(d.total)}</small></div></div>`;
+  }).join('');
+  const ask = S.confirm;
+  const row = (id, ic, title, sub, size) => `<div class="cl-row">${icon(ic, 18)}<span class="grow"><b>${title}</b><small>${sub}</small></span><button class="cap small ${ask === 'clean:' + id ? 'ask' : ''}" data-a="clean" data-v="${id}" ${size ? '' : 'disabled'}>${ask === 'clean:' + id ? 'Delete forever?' : 'Clear'}</button></div>`;
+  const bin = c.bin ? row('bin', 'trash', 'Recycle bin', c.bin[1] ? `${bytes(c.bin[0])} · ${c.bin[1]} pcs` : 'empty', c.bin[1] ? Math.max(1, c.bin[0]) : 0) : '';
+  return `${head}
+    <div class="ctl-grid half">
+      <div class="disks">${disks || `<div class="hint pad">${icon('info', 13)}no disks found</div>`}</div>
+      <div class="cleans">
+        ${row('temp', 'clock', 'Temporary files', c.temp_files ? `${bytes(c.temp_bytes)} · ${c.temp_files} pcs older than a day` : 'nothing old', c.temp_bytes)}
+        ${bin}
+        ${S.cleanMsg ? `<div class="hint">${icon('check', 13)}${esc(S.cleanMsg)}</div>` : ''}
+      </div>
+    </div>`;
+}
+
+/* ---------- связь: Wi-Fi и Bluetooth ---------- */
+function loadRadios() {
+  S.radiosAt = Date.now();
+  if (isDemo || !T) { S.radios = S.radios || { access: true, wifi: true, bluetooth: true, network: 'Telia-5G-2F', wlan: true, bars: 4, online: true, devices: ['WH-1000XM5', 'MX Keys Mini'] }; render(); return; }
+  invoke('radios').then((r) => { S.radios = r; render(); }).catch(() => {});
+}
+// Деления сигнала: видно силу Wi-Fi, даже не читая подпись.
+function barsGlyph(n) {
+  const level = Math.round(clamp((n ?? 0) / 5) * 4);
+  return `<svg class="bars" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">${[0, 1, 2, 3].map((i) => `<rect x="${i * 4.6}" y="${10 - i * 3}" width="3" height="${4 + i * 3}" rx="1.2" fill="currentColor" opacity="${i < level ? 1 : 0.25}"/>`).join('')}</svg>`;
+}
+const btIcon = (name) => (/bud|pod|head|наушн|wh-|wf-|jbl|beats|sony|airdots|tws/i.test(name) ? 'headphones' : /mouse|мыш|mx master|mx anywhere/i.test(name) ? 'mouse' : /key|клав/i.test(name) ? 'keyboard' : /speaker|колонк|boom|charge|flip/i.test(name) ? 'speaker' : 'bluetooth');
+function linkCard(kind) {
+  const r = S.radios, wifi = kind === 'wifi', on = r && (wifi ? r.wifi : r.bluetooth);
+  const absent = r && on == null;
+  const sw = r && !absent ? `<button class="switch ${on ? 'on' : ''}" data-a="radio" data-v="${kind}" role="switch" aria-checked="${!!on}" aria-label="${wifi ? 'Wi-Fi' : 'Bluetooth'}"><i></i></button>` : '';
+  let status, extra = '';
+  if (!r) status = 'checking…';
+  else if (absent) status = wifi ? 'module Wi-Fi no' : 'module Bluetooth no';
+  else if (!on) status = wifi && r.online && !r.wlan ? 'off · internet by cable' : 'off';
+  else if (wifi) status = r.wlan && r.network ? esc(r.network) : r.online ? 'internet by cable' : 'not connected';
+  else status = r.devices.length ? `connected: ${r.devices.length}` : 'nothing connected';
+  if (r && on && wifi && r.wlan) extra = barsGlyph(r.bars);
+  const s = S.stats;
+  const devs = !wifi && r && on && r.devices.length ? `<div class="l-devs">${r.devices.map((d) => `<span>${icon(btIcon(d), 14)}${esc(d)}</span>`).join('')}</div>`
+    : wifi && r && r.online && s ? `<div class="l-devs"><span>${icon('down', 14)}<b data-b="netdown">${speed(s.down)}</b></span><span>${icon('upload', 14)}<b data-b="netup">${speed(s.up)}</b></span></div>` : '';
+  const ic = wifi ? (on ? 'wifi' : 'wifioff') : 'bluetooth';
+  // Нажатие на название открывает окно Windows (сети рядом, устройства), переключатель — включает и выключает.
+  return `<div class="link ${on ? 'on' : ''}">
+      <div class="l-top">${icon(ic, 20)}<button class="l-main" data-a="open-uri" data-v="${wifi ? 'ms-availablenetworks:' : 'ms-settings:bluetooth'}" title="${wifi ? 'Networks nearby' : 'Devices Bluetooth'}"><span class="grow"><b>${wifi ? 'Wi-Fi' : 'Bluetooth'}</b><small>${status}</small></span>${icon('chev', 15)}</button>${extra}${sw}</div>
+      ${devs}
+    </div>`;
+}
+function linksHTML() {
+  const denied = S.radioDenied || (S.radios && !S.radios.access && (S.radios.wifi != null || S.radios.bluetooth != null));
+  return `<div class="sect">${icon('wifi', 13)}Connections</div>
+    <div class="links">${linkCard('wifi')}${linkCard('bluetooth')}</div>
+    ${denied ? `<div class="buttons"><span class="hint grow">${icon('lock', 13)}Windows doesn’t let apps switch radios</span><button class="cap small" data-a="open-uri" data-v="ms-settings:privacy-radios">${icon('gear', 14)}Allow</button></div>` : ''}`;
+}
+
+/* ---------- картинки в истории буфера ---------- */
+// Скопировал картинку (скриншот, фото из браузера) — она в истории: клик возвращает её в буфер,
+// можно сохранить файлом или положить на полку и тянуть в чат. Хранится только в памяти, до выключения Saar.
+function cimgSay(id, text) {
+  const until = Date.now() + 2200;
+  S.cimgMsg = { id, text, until };
+  render();
+  setTimeout(() => { if (S.cimgMsg && S.cimgMsg.until === until) { S.cimgMsg = null; render(); } }, 2300);
+}
+function clipImgsHTML() {
+  if (!S.clipImgs.length) return '';
+  const msg = S.cimgMsg && Date.now() < S.cimgMsg.until ? S.cimgMsg : null;
+  return `<div class="cimgs">${S.clipImgs.map((m, i) => {
+    const done = msg && msg.id === m.id;
+    const width = Math.round(Math.min(220, Math.max(112, (112 * m.w) / Math.max(1, m.h))));
+    return `<div class="cimg ${done ? 'done' : ''}" style="--i:${i};width:${width}px" data-a="cimg-copy" data-v="${m.id}" title="Click — back to the clipboard">
+      <img src="${m.url}" alt="">
+      <span class="cimg-tag">${done ? `${icon('check', 12)}${esc(msg.text)}` : `${icon('image', 12)}${m.w}×${m.h}`}</span>
+      <span class="sf-acts"><button data-a="cimg-save" data-v="${m.id}" title="Save to “Pictures” → Saar" aria-label="Save as a file">${icon('down', 16)}</button><button data-a="cimg-shelf" data-v="${m.id}" title="To the shelf — then drag into any chat or folder" aria-label="Put on the shelf">${icon('tray', 16)}</button></span>
+    </div>`;
+  }).join('')}</div>`;
+}
+listen('clip-image', (e) => {
+  const img = e.payload;
+  if (!img || !img.id) return;
+  S.clipImgs = [img, ...S.clipImgs.filter((x) => x.id !== img.id)].slice(0, 6);
+  S.clipLast = 'image';
+  invoke('note', { text: `ui clip-image ${img.w}x${img.h}` });
+  render();
+});
+
+/* ---------- полка файлов ---------- */
+// Полка хранит только пути: сами файлы остаются там, где лежали. С полки файл тянут в папку, Telegram или письмо —
+// Windows его копирует. Положить на полку: перетащить на островок или «Из буфера» после Ctrl+C в Проводнике.
+const SHELF_MAX = 60;
+const KINDS = [
+  ['image', 'Picture', /^(jpe?g|png|gif|webp|bmp|heic|heif|avif|tiff?|svg|ico|psd|raw|cr2|nef|dng)$/],
+  ['film', 'Video', /^(mp4|mov|mkv|avi|webm|m4v|wmv|flv)$/],
+  ['note', 'Audio', /^(mp3|wav|flac|ogg|m4a|aac|opus|wma)$/],
+  ['archive', 'Archive', /^(zip|rar|7z|tar|gz|bz2|xz|cab|iso)$/],
+  ['doc', 'Document', /^(pdf|docx?|txt|rtf|md|odt|xlsx?|csv|pptx?|key|pages|numbers|epub|fig)$/],
+  ['gear', 'App', /^(exe|msi|bat|cmd|ps1|lnk)$/],
+];
+const baseName = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p);
+const extOf = (f) => (f.dir ? '' : ((/\.([^.\\/]+)$/.exec(f.name || f.path) || [])[1] || '').toLowerCase());
+function kindOfFile(f) {
+  if (f.dir) return ['folder', 'Folder'];
+  const ext = extOf(f), k = KINDS.find(([, , re]) => re.test(ext));
+  return k ? [k[0], k[1]] : ['file', ext ? ext.toUpperCase() : 'File'];
+}
+function bytes(n) {
+  if (!n) return '0 Б';
+  const u = ['Б', 'KB', 'MB', 'GB', 'TB'], i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024))), v = n / 1024 ** i;
+  return `${String(i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)).replace('.', ',')} ${u[i]}`;
+}
+const plural = (n, [one, few, many]) => (Math.abs(n) === 1 ? one : many);
+const files = (n) => `${n} ${plural(n, ['file', 'files', 'files'])}`;
+const liveShelf = () => S.shelf.filter((f) => !f.missing);
+const shelfSize = () => liveShelf().reduce((sum, f) => sum + (f.size || 0), 0);
+function saveShelf() { store.set('shelf', S.shelf.map(({ path, added }) => ({ path, added }))); }
+// Короткий ответ полки: в раскрытой карточке — строкой под заголовком, в свёрнутой — всплывашкой.
+function shelfSay(text, ic = 'check') {
+  const until = Date.now() + 3200;
+  S.shelfMsg = { text, icon: ic, until };
+  toast(ic, 'Shelf', text, null);
+  render();
+  setTimeout(() => { if (S.shelfMsg && S.shelfMsg.until === until) { S.shelfMsg = null; render(); } }, 3300);
+}
+async function shelfAdd(paths, from) {
+  const all = (paths || []).map(String).filter(Boolean);
+  const fresh = [...new Set(all)].filter((p) => !S.shelf.some((f) => f.path.toLowerCase() === p.toLowerCase()));
+  invoke('note', { text: `shelf add ${fresh.length}/${all.length} from=${from}` });
+  if (!fresh.length) { shelfSay(all.length ? 'these files are already on the shelf' : 'no files in the clipboard — copy them in Explorer (Ctrl+C)', 'info'); return; }
+  S.shelf = [...fresh.map((path) => ({ path, added: Date.now(), name: baseName(path) })), ...S.shelf].slice(0, SHELF_MAX);
+  saveShelf();
+  shelfSay(`added ${files(fresh.length)}`, 'tray');
+  await shelfRefresh(fresh);
+}
+async function shelfRefresh(only) {
+  const list = only || S.shelf.map((f) => f.path);
+  if (list.length && T && !isDemo) {
+    const info = await invoke('shelf_info', { paths: list }).catch(() => []);
+    (info || []).forEach((i) => { const f = S.shelf.find((x) => x.path === i.path); if (f) Object.assign(f, { name: i.name, size: i.size, dir: i.dir, missing: !i.exists }); });
+  }
+  render();
+  list.forEach(shelfThumb);
+}
+// Миниатюры по три за раз; готовая сразу встаёт на место, без перерисовки всей карточки.
+const thumbQueue = [];
+let thumbBusy = 0;
+function shelfThumb(path) {
+  if (!T || isDemo || path in S.thumbs) return;
+  S.thumbs[path] = '';
+  thumbQueue.push(path);
+  pumpThumbs();
+}
+function pumpThumbs() {
+  while (thumbBusy < 3 && thumbQueue.length) {
+    const path = thumbQueue.shift();
+    thumbBusy++;
+    invoke('shelf_thumb', { path }).then((url) => {
+      if (!url) return;
+      S.thumbs[path] = url;
+      document.querySelectorAll('[data-thumb]').forEach((el) => { if (el.dataset.thumb === path) el.innerHTML = `<img src="${url}" alt="">`; });
+    }).catch(() => {}).finally(() => { thumbBusy--; pumpThumbs(); });
+  }
+}
+// Что тянуть или копировать: выбранные, если среди них этот файл; иначе один файл; «all» — выбранные или все.
+function shelfPaths(v) {
+  const live = liveShelf(), picked = live.filter((f) => S.shelfSel.includes(f.path));
+  if (v === 'every') return live.map((f) => f.path);
+  if (v === 'all') return (picked.length ? picked : live).map((f) => f.path);
+  const f = S.shelf[+v];
+  if (!f || f.missing) return [];
+  return S.shelfSel.includes(f.path) ? picked.map((x) => x.path) : [f.path];
+}
+const thumbHTML = (f, size) => (S.thumbs[f.path] ? `<img src="${S.thumbs[f.path]}" alt="">` : icon(kindOfFile(f)[0], size));
+function shelfTile(f, i) {
+  const [ic, kind] = kindOfFile(f), on = S.shelfSel.includes(f.path);
+  const lifted = S.dragOut && (on || String(S.dragOutV) === String(i) || S.dragOutV === 'all' || S.dragOutV === 'every');
+  const acts = f.missing ? '' : `<button data-a="shelf-open" data-v="${i}" title="Open" aria-label="Open">${icon('open', 16)}</button><button data-a="shelf-reveal" data-v="${i}" title="Show in folder" aria-label="Show in folder">${icon('folder', 16)}</button>`;
+  const fresh = f.added && Date.now() - f.added < 1500;
+  return `<div class="sf ${on ? 'on' : ''} ${f.missing ? 'gone' : ''} ${lifted ? 'lifted' : ''} ${fresh ? 'fresh' : ''}" style="--i:${i}" data-a="shelf-item" data-v="${i}" ${f.missing ? '' : `data-drag="${i}"`} title="${esc(f.path)}">
+      <div class="sf-thumb ${ic === 'image' || ic === 'film' ? 'photo' : ''}" data-thumb="${esc(f.path)}">${thumbHTML(f, 30)}</div>
+      <span class="sf-check">${icon('check', 13)}</span>
+      <div class="sf-acts">${acts}<button data-a="shelf-remove" data-v="${i}" title="Remove from the shelf — the file itself stays put" aria-label="Remove from the shelf">${icon('x', 16)}</button></div>
+      <div class="sf-name">${esc(f.name || baseName(f.path))}</div>
+      <div class="sf-meta">${f.missing ? `${icon('info', 12)}the file is gone` : `${icon(ic, 12)}${esc(kind)}${f.dir ? '' : ' · ' + bytes(f.size || 0)}`}</div>
+    </div>`;
+}
+function pageShelf() {
+  const n = S.shelf.length, sel = S.shelfSel.length, drop = S.dropping;
+  const msg = S.shelfMsg && Date.now() < S.shelfMsg.until ? S.shelfMsg : null;
+  if (!n) return `<div class="shelf-drop ${drop ? 'on' : ''}">
+      <div class="sd-icon">${icon(drop ? 'plus' : 'tray', 30)}</div>
+      <div class="title">${drop ? `Release — I’ll put it there ${files(drop)}` : 'Drag files here'}</div>
+      <div class="sub wrap">${drop ? 'The files themselves stay where they are' : 'or right onto the island — it opens the shelf itself. Then drag them from here into any folder, chat or email'}</div>
+    </div>
+    <div class="buttons"><span class="hint grow">${icon(msg ? msg.icon : 'info', 13)}${msg ? esc(msg.text) : 'Copied files in Explorer (Ctrl+C)? Take them to the shelf'}</span><button class="cap small" data-a="shelf-paste">${icon('clip', 14)}From the clipboard</button></div>`;
+  const head = `<div class="shelf-head">
+      <div class="grow"><div class="title">${sel ? `Selected ${sel} of ${n}` : files(n)}</div>
+        <div class="sub">${msg ? `${icon(msg.icon, 13)}${esc(msg.text)}` : sel ? `${icon('grip', 13)}${bytes(liveShelf().filter((f) => S.shelfSel.includes(f.path)).reduce((sum, f) => sum + (f.size || 0), 0))} · selected ones are dragged together` : `${icon('tray', 13)}${bytes(shelfSize())} · drag into a folder or chat`}</div></div>
+      <button class="cap small grab" data-a="shelf-grab" data-drag="all" title="Drag this button to move ${sel ? 'selected files' : 'all files'} at once">${icon('grip', 15)}${sel ? `Drag ${sel}` : 'Drag all'}</button>
+      <button class="cap small" data-a="shelf-copy" data-v="all" title="Later Ctrl+V in a folder, chat or email">${icon('copy', 14)}Copy</button>
+      ${sel ? `<button class="cap small" data-a="shelf-unsel">${icon('x', 14)}Clear selection</button>` : `<button class="cap small" data-a="shelf-paste" title="Files copied in Explorer (Ctrl+C)">${icon('clip', 14)}From the clipboard</button>`}
+    </div>`;
+  const ask = S.confirm === 'shelf-clear';
+  return `${head}
+    <div class="shelf-grid scroll ${drop ? 'dropping' : ''}">${drop ? `<div class="sf sf-new"><div class="sf-thumb">${icon('plus', 28)}</div><div class="sf-name">Release — add more ${files(drop)}</div></div>` : ''}${S.shelf.map(shelfTile).join('')}</div>
+    <div class="buttons"><span class="hint grow">${icon('info', 13)}Click — select several · double-click — open · files stay where they are</span>
+      <button class="cap small ${ask ? 'ask' : ''}" data-a="shelf-clear">${icon('trash', 14)}${ask ? 'Clear the shelf for sure?' : 'Clear'}</button></div>`;
+}
+// Строка на «Главной»: нажал — полка, потянул — все файлы разом.
+function shelfRow() {
+  if (!S.shelf.length) return '';
+  const strip = S.shelf.slice(0, 5).map((f) => `<span class="sr-th" data-thumb="${esc(f.path)}">${thumbHTML(f, 14)}</span>`).join('');
+  return `<button class="devrow shelfrow" data-a="page" data-v="shelf" data-drag="every" title="Press — open the shelf · drag — move all files">${icon('tray', 16)}<span class="grow">On the shelf ${files(S.shelf.length)}${liveShelf().length ? ' · ' + bytes(shelfSize()) : ''}</span><span class="sr-strip">${strip}</span></button>`;
+}
+// Тянем с полки наружу: после сдвига на 7 px отдаём перетаскивание Windows — дальше всё как в Проводнике.
+let shelfPress = null, shelfDragEnd = 0;
+document.addEventListener('pointerdown', (e) => {
+  const el = e.button === 0 && e.target.closest('[data-drag]');
+  shelfPress = el && !e.target.closest('.sf-acts') ? { x: e.screenX, y: e.screenY, v: el.dataset.drag } : null;
+});
+document.addEventListener('pointermove', (e) => {
+  if (!shelfPress) return;
+  if (!(e.buttons & 1)) { shelfPress = null; return; }
+  if (Math.hypot(e.screenX - shelfPress.x, e.screenY - shelfPress.y) < 7) return;
+  const v = shelfPress.v, paths = shelfPaths(v);
+  shelfPress = null;
+  if (!paths.length) return;
+  S.dragOut = paths.length; S.dragOutV = v; render();
+  invoke('note', { text: `shelf drag-out ${paths.length}` });
+  if (T) invoke('shelf_drag', { paths });
+  else setTimeout(() => { S.dragOut = 0; render(); }, 900);
+});
+document.addEventListener('pointerup', () => { shelfPress = null; });
+document.addEventListener('dblclick', (e) => {
+  const el = e.target.closest('[data-a="shelf-item"]');
+  const f = el && !e.target.closest('.sf-acts') && S.shelf[+el.dataset.v];
+  if (f && !f.missing) { invoke('launch_app', { path: f.path }); setMode('compact'); }
+});
+listen('shelf-dragged', (e) => {
+  const r = e.payload || {};
+  S.dragOut = 0; shelfDragEnd = Date.now();
+  invoke('note', { text: `shelf dragged started=${r.started} effect=${r.effect}` });
+  if (r.effect & 1) shelfSay(`${files(r.count)} copied`, 'check');
+  else if (r.effect & 4) shelfSay('shortcut created', 'check');
+  else render();
+});
+// Файлы, которые тянут из Проводника: над островком он раскрывается на полке, отпустил — файлы на полке.
+// Событие приходит от своего приёмника (file-drag); встроенное tauri://drag-* — запасной путь, дубли отсекаются.
+let dropSeen = { key: '', at: 0 };
+function fileDrag(kind, paths, from) {
+  if (kind === 'enter') {
+    invoke('note', { text: `shelf drag-enter ${paths.length} via=${from}` });
+    if (S.dragOut || S.mode === 'hidden' || S.game) return;
+    S.dropping = paths.length || 1;
+    S.dropOpened = S.dropOpened || S.mode !== 'open';
+    if (S.mode !== 'open') setMode('open');
+    if (S.page !== 'shelf') go('shelf'); else render();
+  } else if (kind === 'leave') {
+    if (!S.dropping) return;
+    S.dropping = 0; render();
+    // Пронёс файлы мимо — возвращаем капсулу, если карточку раскрыло само перетаскивание.
+    setTimeout(() => {
+      if (!S.dropping && S.dropOpened && S.mode === 'open' && S.page === 'shelf' && !island.matches(':hover')) { S.dropOpened = false; setMode('compact'); }
+    }, 1400);
+  } else if (kind === 'drop') {
+    const key = paths.join('|');
+    if (key && dropSeen.key === key && Date.now() - dropSeen.at < 2500) return;
+    dropSeen.key = key; dropSeen.at = Date.now();
+    invoke('note', { text: `shelf drop ${paths.length} via=${from}` });
+    S.dropping = 0; S.dropOpened = false;
+    if (S.dragOut || !paths.length) return render();
+    if (S.mode !== 'open') setMode('open');
+    if (S.page !== 'shelf') go('shelf');
+    shelfAdd(paths, 'drop');
+  }
+}
+listen('file-drag', (e) => fileDrag(e.payload.kind, e.payload.paths || [], 'own'));
+listen('tauri://drag-enter', (e) => fileDrag('enter', (e.payload && e.payload.paths) || [], 'tauri'));
+listen('tauri://drag-leave', () => fileDrag('leave', [], 'tauri'));
+listen('tauri://drag-drop', (e) => fileDrag('drop', (e.payload && e.payload.paths) || [], 'tauri'));
+
+/* ---------- быстрый расчёт в строке поиска ---------- */
+// «2400*0.15», «15% от 2400», «1200 + 20%», «100 usd в eur» — ответ появляется под строкой, Enter копирует его.
+const CUR = { usd: 'USD', '$': 'USD', доллар: 'USD', eur: 'EUR', '€': 'EUR', евро: 'EUR', uah: 'UAH', грн: 'UAH', гривн: 'UAH', pln: 'PLN', злот: 'PLN', gbp: 'GBP', фунт: 'GBP', rub: 'RUB', руб: 'RUB', kzt: 'KZT', тенге: 'KZT', chf: 'CHF', sek: 'SEK', nok: 'NOK', czk: 'CZK', try: 'TRY', лир: 'TRY', jpy: 'JPY', иен: 'JPY', cny: 'CNY', юан: 'CNY' };
+const curOf = (w) => { const k = w.toLowerCase(); return CUR[k] || CUR[Object.keys(CUR).find((c) => c.length > 2 && k.startsWith(c))] || (/^[a-z]{3}$/.test(k) && S.rates && S.rates[k.toUpperCase()] ? k.toUpperCase() : null); };
+const nice = (n) => { if (!isFinite(n) || Math.abs(n) >= 1e15) return null; const [i, f] = String(Math.round(n * 1e6) / 1e6).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ' ') + (f ? ',' + f : ''); };
+function loadRates() {
+  if (S.rates && Date.now() - (S.ratesAt || 0) < 12 * 3600e3) return;
+  fetch('https://open.er-api.com/v6/latest/USD').then((r) => r.json()).then((j) => {
+    if (j && j.rates) { S.rates = j.rates; S.ratesAt = Date.now(); store.set('rates', S.rates); store.set('ratesAt', S.ratesAt); invoke('note', { text: 'rates ok ' + Object.keys(j.rates).length }); calcShow(); }
+  }).catch((e) => invoke('note', { text: 'rates error ' + e }));
+}
+function calcTry(raw) {
+  const t = raw.trim().toLowerCase().replace(/,/g, '.').replace(/[×x]/g, '*').replace(/÷|:/g, '/');
+  if (!t || !/\d/.test(t) || /^\d+\s*-\s*\d+$/.test(t)) return null;      // «2024-2025» — это поиск, а не вычитание
+  // Валюты: «100 usd в eur», «50 евро в грн»
+  let m = t.match(/^([\d.\s]+)\s*([a-zа-яё$€]+)\s+(?:в|to|in|=)\s+([a-zа-яё$€]+)$/);
+  if (m) {
+    const a = curOf(m[2]), b = curOf(m[3]), n = Number(m[1].replace(/\s/g, ''));
+    if (!a || !b || !isFinite(n)) return null;
+    if (!S.rates) { loadRates(); return { text: 'loading rates…', value: '' }; }
+    const v = (n / S.rates[a]) * S.rates[b];
+    return isFinite(v) ? { text: `${nice(n)} ${a} = ${nice(Math.round(v * 100) / 100)} ${b}`, value: String(Math.round(v * 100) / 100) } : null;
+  }
+  // «15% от 2400»
+  let e = t.replace(/([\d.]+)\s*%\s*(?:от|of)\s*([\d.]+)/g, '($2*$1/100)');
+  // «1200 + 20%» — процент от левой части
+  e = e.replace(/([\d.]+)\s*([+\-])\s*([\d.]+)\s*%/g, '($1*(1$2$3/100))').replace(/([\d.]+)\s*%/g, '($1/100)').replace(/\^/g, '**').replace(/\s+/g, '');
+  if (!/^[\d.+\-*/()]+$/.test(e) || !/[+\-*/]/.test(e.slice(1))) return null;      // только цифры и знаки — и это не просто число
+  try { const v = Function(`"use strict";return (${e})`)(); const out = typeof v === 'number' ? nice(v) : null; return out ? { text: `= ${out}`, value: String(Math.round(v * 1e6) / 1e6) } : null; } catch { return null; }
+}
+function calcShow() {
+  const el = $('#ask'), box = $('[data-b="calc"]'); if (!box) return;
+  S.calc = el ? calcTry(el.value) : null;
+  box.classList.toggle('on', !!S.calc);
+  box.querySelector('b').textContent = S.calc ? S.calc.text : '';
+  box.querySelector('span').textContent = S.calc && S.calc.value ? 'Enter — copy' : '';
+}
+function calcCopy() {
+  if (!S.calc || !S.calc.value) return false;
+  ownCopy = S.calc.value; invoke('copy_text', { text: S.calc.value });
+  const box = $('[data-b="calc"]'); if (box) box.querySelector('span').textContent = 'copied';
+  return true;
+}
+
+/* ---------- быстрый поиск и вопрос к ИИ ---------- */
+// Строка на «Главной»: Enter — Google, Ctrl+Enter — выбранный ИИ. Всё открывается в мини-окне.
+// Каждый ИИ: id, имя, адрес, адрес с готовым вопросом (если сайт так умеет), пояснение.
+const AIS = [
+  ['chatgpt', 'ChatGPT', 'https://chatgpt.com/', (q) => `https://chatgpt.com/?q=${q}`, 'your account · pictures'],
+  ['gemini', 'Gemini', 'https://gemini.google.com/app', null, 'input Google · pictures'],
+  ['claude', 'Claude', 'https://claude.ai/new', (q) => `https://claude.ai/new?q=${q}`, 'your subscription'],
+  ['duck', 'Duck.ai', 'https://duck.ai/', (q) => `https://duckduckgo.com/?q=${q}&ia=chat&bang=1`, 'free, no sign-in'],
+  ['pplx', 'Perplexity', 'https://www.perplexity.ai/', (q) => `https://www.perplexity.ai/search/new?q=${q}`, 'free, with sources'],
+  ['copilot', 'Copilot', 'https://copilot.microsoft.com/', null, 'free · pictures'],
+];
+const aiNow = () => AIS.find((a) => a[0] === S.ai) || AIS[3];
+// Открыть ИИ с вопросом: где сайт принимает вопрос в адресе — подставить, иначе положить в буфер (вставить Ctrl+V).
+function aiOpen(ai, raw) {
+  const pasted = !!(raw && !ai[3]);
+  const url = raw && ai[3] ? ai[3](encodeURIComponent(raw)) : ai[2];
+  if (pasted) { ownCopy = raw; invoke('copy_text', { text: raw }); }
+  typing(false);
+  if (S.aiOut === 'browser') invoke('launch_app', { path: url });
+  else {
+    const id = ai[0] === 'claude' ? 'claude' : 'ai-' + ai[0];
+    if (!T) S.mini = { id, title: ai[1], full: false };
+    invoke('mini_open', { id, url, title: ai[1] });
+  }
+  setMode('compact');
+  if (pasted) toast('clip', 'Query is in the clipboard', 'paste Ctrl+V');
+}
+function ask(where) {
+  const el = $('#ask'), raw = el ? el.value.trim() : '';
+  if (el) el.value = '';
+  if (where !== 'google') return aiOpen(aiNow(), raw);
+  typing(false);
+  if (!T) S.mini = { id: 'google', title: 'Google', full: false };
+  invoke('mini_open', { id: 'google', url: raw ? `https://www.google.com/search?q=${encodeURIComponent(raw)}` : 'https://www.google.com/', title: 'Google' });
+  setMode('compact');
+}
+function pageAi() {
+  const tiles = AIS.map((ai) => `<button class="tile ai" data-a="ai-open" data-v="${ai[0]}" aria-label="Open ${ai[1]}"><div class="t-top"><img src="${favicon(ai[2])}" alt=""><b>${ai[1]}</b></div><div class="t-sub">${icon(ai[3] ? 'check' : 'clip', 13)}${ai[4]}</div></button>`).join('');
+  return `<textarea class="field area short" id="aiq" placeholder="A question or a picture description — goes to the AI you pick below" spellcheck="false" aria-label="Ask the AI">${esc(S.aiq)}</textarea>
+    <div class="buttons"><span class="hint grow">${icon('info', 13)}${icon('check', 13)} — the question is filled in for you · ${icon('clip', 13)} — goes to the clipboard, paste with Ctrl+V</span><button class="cap small" data-a="aiq-paste">${icon('clip', 14)}From the clipboard</button></div>
+    <div class="tiles three" style="margin-top:10px">${tiles}</div>
+    <div class="set" style="margin-top:8px">${icon('globe', 18)}<span class="grow">Open in the regular browser<small>turn on if a site won’t let you sign in inside the mini window (it happens with sign-in via Google)</small></span><button class="switch ${S.aiOut === 'browser' ? 'on' : ''}" data-a="ai-out" role="switch" aria-checked="${S.aiOut === 'browser'}" aria-label="Open in the regular browser"><i></i></button></div>`;
+}
+
+/* ---------- игра: игровой режим и «перед игрой» ---------- */
+// В полноэкранной игре капсула не мешает: остаётся тонкая строка с нагрузкой, клики проходят сквозь неё.
+const gamebar = document.getElementById('gamebar');
+let barText = '';
+function gameBar() {
+  if (!S.game) return;
+  const s = S.stats, hot = (v, lim) => (v >= lim ? ' class="hot"' : '');
+  const parts = [];
+  if (s && s.gpu) parts.push(`<span${hot(s.gpu.temp, 85)}>${icon('gpu', 12)}${s.gpu.temp}° · ${s.gpu.load}%</span>`);
+  if (s) parts.push(`<span${hot(s.cpu, 95)}>${icon('cpu', 12)}${s.cpu}%</span>`, `<span${hot(s.ram, 92)}>${icon('ram', 12)}${s.ram}%</span>`);
+  const m = S.periph && S.periph.devices.find((d) => !d.stale && periphPct(d) != null);
+  if (m) parts.push(`<span${periphPct(m) <= 15 && !m.charging ? ' class="hot"' : ''}>${icon(kindIcon(m.kind), 12)}${periphPct(m)}%</span>`);
+  if (S.power && S.power.has_battery) parts.push(`<span${S.power.percent <= 15 && !S.power.plugged ? ' class="hot"' : ''}>${icon('battery', 12)}${S.power.percent}%</span>`);
+  parts.push(`<span>${icon('clock', 12)}${clock(new Date())}</span>`);
+  const html = parts.join('');
+  if (html !== barText) { barText = html; gamebar.innerHTML = html; }
+}
+listen('game', (e) => {
+  S.game = !!e.payload;
+  invoke('note', { text: 'game=' + S.game });
+  if (S.game) setMode('hidden'); else if (S.mode === 'hidden') setMode('compact');
+  gameBar(); layout();
+});
+function loadProcs() {
+  S.procs = null; render();
+  invoke('top_apps').then((list) => {
+    S.procs = list || [{ name: 'chrome.exe', cpu: 12, ram_mb: 2380, count: 24 }, { name: 'Telegram.exe', cpu: 1, ram_mb: 410, count: 1 }, { name: 'Figma.exe', cpu: 3, ram_mb: 1260, count: 6 }, { name: 'steamwebhelper.exe', cpu: 0, ram_mb: 520, count: 7 }];
+    render();
+  });
+}
+function pageGame() {
+  const sw = (a, on, label) => `<button class="switch ${on ? 'on' : ''}" data-a="${a}" role="switch" aria-checked="${!!on}" aria-label="${label}"><i></i></button>`;
+  const mem = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', ',') + ' GB' : mb + ' MB');
+  const rows = S.procs == null ? `<div class="hint pad">${icon('gauge', 13)}measuring load…</div>`
+    : !S.procs.length ? `<div class="hint pad">${icon('check', 13)}No heavy apps in the background</div>`
+    : S.procs.map((p) => { const ask = S.confirm === 'close:' + p.name; return `<div class="proc"><span class="p-name">${esc(p.name.replace(/\.exe$/i, ''))}${p.count > 1 ? `<small>×${p.count}</small>` : ''}</span><span class="p-val">${icon('cpu', 13)}${p.cpu}%</span><span class="p-val">${icon('ram', 13)}${mem(p.ram_mb)}</span><button class="cap small ${ask ? 'ask' : ''}" data-a="proc-close" data-v="${esc(p.name)}">${icon('x', 14)}${ask ? 'Close for sure?' : 'Close'}</button></div>`; }).join('');
+  return `
+    <div class="set">${icon('gamepad', 18)}<span class="grow">Game mode<small>in a game the capsule becomes a thin load line and messages stay quiet; show the island — Ctrl+Shift+Space</small></span>${sw('game-toggle', S.gameOn, 'Game mode')}</div>
+    <div class="set">${icon('bolt', 18)}<span class="grow">Maximum performance<small>${S.perfFail ? 'in this Windows this power plan doesn’t exist — couldn’t turn it on' : 'power plan Windows while you play; turn it off after — less noise and heat'}</small></span>${sw('perf-toggle', S.perf, 'Maximum performance')}</div>
+    <div class="sect">${icon('gauge', 13)}What is loading the computer now<span class="grow"></span><button class="cap small" data-a="proc-refresh">${icon('restart', 14)}Refresh</button></div>
+    <div class="scroll">${rows}</div>
+    <div class="hint pad">${icon('info', 13)}«Close” quits the app at once: anything unsaved is lost. System processes are not listed.</div>`;
+}
+
+/* ---------- напоминания ---------- */
+// «в 18:00 позвонить маме», «через 20 мин выключить плиту», «завтра в 9 отправить письмо».
+function parseReminder(raw) {
+  let text = raw.trim().replace(/^напомни(ть)?( мне)?[,:]?\s*/i, ''), at = null;
+  const now = new Date();
+  let m = text.match(/in\s+(\d+)\s*(s|min|h|ч)\S*/i);
+  if (m) at = now.getTime() + Number(m[1]) * (/^s/i.test(m[2]) ? 1e3 : /^min/i.test(m[2]) ? 60e3 : 3600e3);
+  else if ((m = text.match(/(tomorrow\s+)?в\s+(\d{1,2})(?:[:.](\d{2}))?(?:\s*(?:h|h|h|ч)(?![а-яё]))?/i))) {
+    const d = new Date(now); d.setHours(Number(m[2]), Number(m[3] || 0), 0, 0);
+    if (m[1] || d <= now) d.setDate(d.getDate() + 1);
+    if (Number(m[2]) < 24 && Number(m[3] || 0) < 60) at = d.getTime();
+  }
+  if (!at) return null;
+  text = text.replace(m[0], ' ').replace(/\s+/g, ' ').trim();
+  return { id: 'r' + Date.now(), at, text: text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Reminder' };
+}
+const remWhen = (at) => { const d = new Date(at), t = new Date(); const day = d.toDateString() === t.toDateString() ? 'today' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); return `${day}, ${clock(d)}`; };
+function tickReminders() {
+  const now = Date.now(), due = S.reminders.filter((r) => r.at <= now);
+  if (!due.length) return;
+  S.reminders = S.reminders.filter((r) => r.at > now); store.set('reminders', S.reminders);
+  due.forEach((r) => notify(r.id, 'bell', r.text, 'Reminder · ' + clock(new Date(r.at)), 30 * 60e3));
+  beep();
+}
+const saveNotes = () => { store.set('notes', S.notes); store.set('noteCur', S.noteCur); };
+const curNote = () => S.notes.find((n) => n.id === S.noteCur) || S.notes[0];
+function noteTitle(n) {
+  if (n.title) return n.title;
+  if (n.kind === 'list') return 'List';
+  const first = (n.text || '').split('\n').find((l) => l.trim()) || '';
+  return first.trim().slice(0, 20) || 'Note';
+}
+function listHTML(n) {
+  const items = [...n.items.filter((i) => !i.done), ...n.items.filter((i) => i.done)];
+  const rows = items.map((i) => `<div class="todo ${i.done ? 'done' : ''}" data-a="todo-tick" data-v="${i.id}" role="checkbox" aria-checked="${!!i.done}"><span class="tick">${icon('check', 13)}</span><span class="grow">${esc(i.text)}</span><button class="x" data-a="todo-del" data-v="${i.id}" aria-label="Delete item">${icon('x', 15)}</button></div>`).join('');
+  const done = n.items.filter((i) => i.done).length;
+  return `<div class="row gap"><input class="field grow" id="todo" type="text" placeholder="New item — Enter" autocomplete="off" spellcheck="false" aria-label="New item"><button class="cap" data-a="todo-add">${icon('plus', 16)}Add</button></div>
+    <div class="todos scroll">${rows || `<div class="hint pad">${icon('info', 13)}Empty for now — write the first item and press Enter</div>`}</div>
+    ${done ? `<div class="buttons tight"><span class="hint grow">${icon('check', 13)}Done ${done} of ${n.items.length}</span><button class="cap small" data-a="todo-clear">${icon('trash', 14)}Remove done</button></div>` : ''}`;
+}
+function pageNote() {
+  const cur = curNote();
+  const tabs = S.notes.map((n) => {
+    const count = n.kind === 'list' && n.items.length ? `<small>${n.items.filter((i) => i.done).length}/${n.items.length}</small>` : '';
+    if (S.noteRename === n.id) return `<input class="field ntitle" id="ntitle" type="text" value="${esc(noteTitle(n))}" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Name">`;
+    return `<button class="ntab ${n === cur ? 'on' : ''}" data-a="note-tab" data-v="${n.id}" title="${n === cur ? 'Press again — rename' : ''}">${icon(n.kind === 'list' ? 'todo' : 'edit', 15)}<span>${esc(noteTitle(n))}</span>${count}</button>`;
+  }).join('');
+  const roomy = S.notes.length <= 3;
+  const add = S.notes.length < 8 ? `<button class="ntab add" data-a="note-new" data-v="text" title="New note">${icon('plus', 14)}${roomy ? 'Note' : icon('edit', 15)}</button><button class="ntab add" data-a="note-new" data-v="list" title="New to-do list">${icon('plus', 14)}${roomy ? 'List' : icon('todo', 15)}</button>` : '';
+  const ask = S.confirm === 'note-del';
+  const empty = cur.kind === 'list' ? !cur.items.length : !cur.text;
+  const del = S.notes.length > 1 || !empty ? `<button class="tab ${ask ? 'ask' : ''}" data-a="note-del" aria-label="Delete tab" title="${ask ? 'Press again — delete' : 'Delete tab'}">${icon('trash', 16)}</button>` : '';
+  const body = cur.kind === 'list' ? listHTML(cur) : `<textarea class="field area" id="note" placeholder="Quick note — saves itself" spellcheck="false" aria-label="Note">${esc(cur.text)}</textarea>`;
+  const list = S.reminders.slice().sort((a, b) => a.at - b.at).map((r) => `<div class="proc"><span class="p-name">${esc(r.text)}</span><span class="p-val">${icon('bell', 13)}${remWhen(r.at)}</span><button class="cap small" data-a="rem-del" data-v="${r.id}" aria-label="Delete reminder">${icon('trash', 14)}</button></div>`).join('');
+  return `<div class="ntabs">${tabs}${add}<span class="grow"></span>${ask ? `<span class="hint bad">${icon('info', 13)}${empty ? 'delete the empty tab?' : 'delete together with the text?'}</span>` : ''}${del}</div>
+    ${body}
+    <div class="sect">${icon('bell', 13)}Reminders</div>
+    <div class="row gap"><input class="field grow" id="remind" type="text" placeholder="at 18:00 call mum · in 20 min turn off the stove" autocomplete="off" spellcheck="false" aria-label="New reminder"><button class="cap" data-a="rem-add">${icon('plus', 16)}Add</button></div>
+    ${S.remError ? `<div class="hint pad bad">${icon('info', 13)}Didn’t get the time. Write “at 18:00 …”, “tomorrow at 9 …” or “in 20 min …”.</div>` : ''}
+    ${list ? `<div class="scroll short">${list}</div>` : ''}`;
+}
+
+/* ---------- экран: снимки, текст с экрана, QR-код, пипетка ---------- */
+const SNIPS = [['area', 'crop', 'Area'], ['full', 'monitor', 'Full screen'], ['text', 'text', 'Text from the screen'], ['qr', 'qr', 'QR-code'], ['color', 'pipette', 'Colour picker']];
+const isLink = (t) => /^https?:\/\/\S+$/i.test(String(t).trim());
+function pageScreen() {
+  const r = S.snip;
+  const btn = (a, ic, label) => `<button class="cap small" data-a="${a}">${icon(ic, 14)}${label}</button>`;
+  let res = `<div class="hint pad">${icon('info', 13)}The screenshot goes straight to the clipboard and to the “Pictures → Saar». Text, QR-code and colour — to the clipboard.</div>`;
+  if (r && !r.ok) {
+    const why = r.kind === 'text' ? 'No text found. Select a larger area; the recognition language comes from the languages of Windows.'
+      : r.kind === 'qr' ? 'In the selected area QR-no code found.' : r.kind === 'color' ? 'Couldn’t read the colour.' : 'Couldn’t save the screenshot.';
+    res = `<div class="res"><div class="res-head bad">${icon('info', 16)}<b>${why}</b></div></div>`;
+  } else if (r && (r.kind === 'area' || r.kind === 'full')) {
+    res = `<div class="res"><div class="res-head">${icon('check', 16)}<b>Screenshot saved and in the clipboard</b><span>${r.w} × ${r.h}</span></div>
+      <div class="res-sub">${icon('folder', 13)}${esc(r.path.split(/[\\/]/).slice(-2).join(' → '))}</div>
+      <div class="buttons">${btn('snip-open', 'open', 'Open')}${btn('snip-folder', 'folder', 'Folder')}</div></div>`;
+  } else if (r && r.kind === 'color') {
+    const n = parseInt(r.text.slice(1), 16);
+    res = `<div class="res"><div class="res-head"><i class="swatch" style="background:${esc(r.text)}"></i><b>${esc(r.text)}</b><span>rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})</span></div>
+      <div class="res-sub">${icon('check', 13)}the colour code is in the clipboard</div></div>`;
+  } else if (r) {
+    res = `<div class="res"><div class="res-head">${icon('check', 16)}<b>${r.kind === 'qr' ? 'QR-code read' : 'Text from the screen'}</b><span>already in the clipboard</span></div>
+      <div class="res-text">${esc(r.text)}</div>
+      <div class="buttons">${r.kind === 'qr' && isLink(r.text) ? btn('snip-link', 'globe', 'Open link') : ''}${btn('snip-translate', 'translate', 'Translate')}${btn('snip-to-text', 'text', 'Edit in “Text”')}</div></div>`;
+  }
+  return `<div class="tiles five">${SNIPS.map(([v, ic, label]) => `<button class="tile small" data-a="snip" data-v="${v}">${icon(ic, 22)}<span>${label}</span></button>`).join('')}</div>${recHTML()}${res}`;
+}
+// Запись экрана: строка с кнопкой, звук системы — переключателем; после записи — что получилось и куда.
+function recHTML() {
+  const L = S.recLast;
+  const last = L && L.ok ? `<div class="res"><div class="res-head">${icon('check', 16)}<b>Recording saved</b><span>${fmt(L.secs * 1000)} · ${bytes(L.size)}${L.audio ? ' · with sound' : ''}</span></div>
+      <div class="res-sub">${icon('folder', 13)}${esc(L.path.split(/[\\/]/).slice(-2).join(' → '))}${L.note ? ` · ${esc(L.note)}` : ''}</div>
+      <div class="buttons"><button class="cap small" data-a="rec-open">${icon('open', 14)}Open</button><button class="cap small" data-a="rec-folder">${icon('folder', 14)}Folder</button><button class="cap small" data-a="rec-shelf">${icon('tray', 14)}To the shelf</button></div></div>`
+    : L && !L.ok ? `<div class="res"><div class="res-head bad">${icon('info', 16)}<b>Recording failed</b><span>${esc(L.error || '')}</span></div></div>` : '';
+  const on = !!S.rec;
+  return `<div class="recrow ${on ? 'on' : ''}">
+      <span class="rr-ic">${on ? '<i class="recdot"></i>' : icon('rec', 20)}</span>
+      <span class="grow"><b>${on ? 'Recording' : 'Screen recording'}</b><small>${on ? '<span data-b="recft"></span> · the island is not visible in the recording' : 'full screen with the cursor · MP4 in “Videos → Saar»'}</small></span>
+      ${on ? '' : `<span class="rr-audio">${icon(S.recAudio ? 'volume' : 'mute', 15)}Sound<button class="switch ${S.recAudio ? 'on' : ''}" data-a="rec-audio" role="switch" aria-checked="${S.recAudio}" aria-label="Record system sound"><i></i></button></span>`}
+      <button class="cap ${on ? '' : 'fill'}" data-a="${on ? 'rec-stop' : 'rec-start'}" ${S.recBusy ? 'disabled' : ''}>${icon(on ? 'stop' : 'rec', 16)}${S.recBusy ? 'Wait…' : on ? 'Stop' : 'Record'}</button>
+    </div>${last}`;
+}
+listen('rec', (e) => {
+  const p = e.payload || {};
+  S.recBusy = false;
+  if (p.on) { S.rec = { at: Date.now(), audio: !!p.audio }; S.recLast = null; S.current = 'rec'; }
+  else {
+    S.rec = null; S.recLast = p.result || null;
+    if (S.current === 'rec') S.current = null;
+    // Раскрытая карточка сразу показывает, что сохранилось и куда; свёрнутая — короткой всплывашкой.
+    if (S.mode === 'open') { go('screen'); return; }
+    if (S.recLast && S.recLast.ok) toast('check', 'Recording saved', fmt(S.recLast.secs * 1000), null);
+  }
+  invoke('note', { text: `ui rec on=${!!p.on}` });
+  render();
+});
+listen('snip', (e) => {
+  S.snip = e.payload; S.page = 'screen'; lastSig = '';
+  const r = S.snip, image = r.kind === 'area' || r.kind === 'full';
+  if (image && r.ok) { if (S.mode !== 'compact') setMode('compact'); toast('check', 'Screenshot', 'in the clipboard'); }
+  else if (S.mode !== 'open') setMode('open'); else render();
+});
+
+/* ---------- перевод ---------- */
+// Перевод через открытый сервис MyMemory (без ключа): кириллица → английский, всё остальное → русский.
+const LANG = { ru: 'Russian', en: 'English' };
+async function translate(text) {
+  const cyr = /[а-яёіїєґ]/i.test(text), from = cyr ? (/[іїєґ]/i.test(text) ? 'uk' : 'ru') : 'autodetect', to = cyr ? 'en' : 'ru';
+  // Сервис принимает до 500 символов за раз — режем по предложениям и строкам.
+  const parts = []; let cur = '';
+  text.split(/(?<=[.!?…\n])/).forEach((piece) => {
+    while (piece.length > 440) { if (cur) { parts.push(cur); cur = ''; } parts.push(piece.slice(0, 440)); piece = piece.slice(440); }
+    if ((cur + piece).length > 440) { parts.push(cur); cur = ''; }
+    cur += piece;
+  });
+  if (cur) parts.push(cur);
+  const out = [];
+  for (const part of parts) {
+    if (!part.trim()) { out.push(part); continue; }
+    const j = await (await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(part.trim())}&langpair=${from}|${to}`)).json();
+    if (Number(j.responseStatus) !== 200 || !j.responseData) throw new Error(j.responseDetails || 'no answer');
+    out.push(j.responseData.translatedText + (/\n$/.test(part) ? '\n' : ' '));
+  }
+  return [out.join('').trim(), to];
+}
+async function translateText() {
+  const text = S.text.trim(); if (!text || S.translating) return;
+  S.translating = true; S.textDone = 'Translating…'; render();
+  try {
+    const [done, to] = await translate(text);
+    S.text = done; store.set('text', S.text); S.textDone = `Translated to ${LANG[to]}`;
+  } catch (e) {
+    S.textDone = 'Translation failed: no connection or the service’s daily limit is used up';
+    invoke('note', { text: 'translate error ' + e });
+  }
+  S.translating = false;
+  const el = $('#text'); if (el) el.value = S.text;
+  render();
+}
+
+/* ---------- текст песни ---------- */
+// Текст с отметками времени берётся из открытой базы LRCLIB (без ключа): строка подсвечивается в такт.
+// Нет текста или нет интернета — блок просто не показывается.
+let lyrKey = '', lyrIdx = -2, lyrPos = -1, lyrAt = 0;
+const cleanTitle = (s) => s.replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyric|remaster|hd|hq|4k|visualizer|clip|premiere)[^\)\]]*[\)\]]/gi, '').replace(/\s+/g, ' ').trim();
+function parseLrc(text) {
+  const out = [];
+  String(text || '').split('\n').forEach((row) => {
+    const stamps = [...row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    const line = row.replace(/\[[^\]]*\]/g, '').trim();
+    stamps.forEach((m) => out.push({ t: (Number(m[1]) * 60 + Number(m[2])) * 1000, text: line }));
+  });
+  return out.sort((a, b) => a.t - b.t);
+}
+async function findLyrics(title, artist, duration) {
+  const ask = async (params) => {
+    const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(params));
+    return r.ok ? r.json() : [];
+  };
+  let list = await ask(artist ? { track_name: title, artist_name: artist } : { track_name: title });
+  if (!list.some((x) => x.syncedLyrics)) list = await ask({ q: (title + ' ' + (title.includes(' - ') ? '' : artist)).trim() });
+  const synced = list.filter((x) => x.syncedLyrics);
+  if (!synced.length) return null;
+  // Из нескольких записей — та, что ближе по длительности: иначе строки уедут.
+  const near = (x) => (duration ? Math.abs((x.duration || 0) * 1000 - duration) : 0);
+  synced.sort((a, b) => near(a) - near(b));
+  return duration && near(synced[0]) > 12000 ? null : parseLrc(synced[0].syncedLyrics);
+}
+function loadLyrics() {
+  const m = S.media, key = m && m.title ? m.title + '|' + (m.artist || '') : '';
+  if (key === lyrKey || isDemo) return;
+  lyrKey = key; lyrIdx = -2; S.lyrics = null;
+  if (!key) return;
+  S.lyrics = { state: 'load', lines: [] };
+  findLyrics(cleanTitle(m.title), m.artist || '', m.duration_ms).then((lines) => {
+    if (key !== lyrKey) return;
+    S.lyrics = lines && lines.length ? { state: 'ok', lines } : null;
+    invoke('note', { text: `lyrics ${lines ? lines.length : 0} lines` });
+    render();
+  }).catch((e) => { if (key === lyrKey) { S.lyrics = null; invoke('note', { text: 'lyrics error ' + e }); render(); } });
+}
+// Позиция трека приходит раз в секунду — между сообщениями досчитываем сами, чтобы строка менялась вовремя.
+function lyricTick() {
+  const m = S.media, L = S.lyrics;
+  if (!m || !L || L.state !== 'ok' || S.mode !== 'open') return;
+  const box = document.querySelector('[data-b="lyr"]'); if (!box) return;
+  const now = performance.now();
+  if (m.position_ms !== lyrPos) { lyrPos = m.position_ms; lyrAt = now; }
+  const pos = m.position_ms + (m.playing ? now - lyrAt : 0) + 250;
+  let i = -1;
+  while (i + 1 < L.lines.length && L.lines[i + 1].t <= pos) i++;
+  if (i === lyrIdx && box.dataset.i === String(i)) return;
+  lyrIdx = i; box.dataset.i = i;
+  const at = (k) => (L.lines[k] && L.lines[k].text) || '';
+  const [prev, cur, next] = box.children;
+  prev.textContent = i > 0 ? at(i - 1) : '';
+  cur.textContent = i >= 0 ? at(i) || '♪' : '♪';
+  next.textContent = at(i + 1);
+  cur.classList.remove('in'); void cur.offsetWidth; cur.classList.add('in');
+}
+setInterval(lyricTick, 200);
+
+/* ---------- перемотка трека ---------- */
+// Полоску времени можно нажать или потянуть: плеер переходит на это место (если умеет).
+let seekZone = null, seekHold = 0;
+function seekMove(e) {
+  const r = seekZone.getBoundingClientRect(), k = clamp((e.clientX - r.left) / r.width);
+  S.media.position_ms = Math.round(S.media.duration_ms * k);
+  seekHold = Date.now() + 1500;
+  update();
+}
+document.addEventListener('pointerdown', (e) => {
+  const zone = e.target.closest && e.target.closest('.seekzone');
+  if (!zone || !S.media || !S.media.duration_ms) return;
+  seekZone = zone; zone.classList.add('drag');
+  try { zone.setPointerCapture(e.pointerId); } catch {}
+  seekMove(e);
+});
+document.addEventListener('pointermove', (e) => { if (seekZone && S.media) seekMove(e); });
+document.addEventListener('pointerup', () => {
+  if (!seekZone) return;
+  seekZone.classList.remove('drag'); seekZone = null;
+  if (S.media) { seekHold = Date.now() + 1500; lyrIdx = -2; invoke('media_seek', { ms: S.media.position_ms }); }
+});
+
+/* ---------- настроение жучка ---------- */
+// Жучок не меняет лицо случайно: настроение — это то, что сейчас происходит.
+let lastMood = '', petUntil = 0, petMood = 'love', lastTouch = Date.now();
+function bugMood() {
+  const now = Date.now();
+  if (now < petUntil) return petMood;                                                  // его только что нажали
+  if (S.timers.some((t) => t.done) || S.notices.some((n) => now - (n.at || 0) < 9000)) return 'surprised';
+  if (S.media && S.media.playing) return 'happy';                                      // играет музыка
+  if (S.mini.id === 'claude') return 'curious';                                        // открыт Claude — наблюдает
+  if (S.timers.length) return 'think';                                                 // считает таймер
+  if (now - lastTouch > 5 * 60e3) return 'sleepy';                                     // давно не трогали
+  return 'calm';
+}
+function showMood() {
+  const mood = bugMood();
+  if (mood === lastMood) return;
+  lastMood = mood;
+  buddy.innerHTML = bugIcon(22, mood);
+  try { if (T && T.event.emit) T.event.emit('mood', mood); } catch {}
+  invoke('note', { text: 'mood=' + mood });
+}
+['click', 'wheel', 'mousemove'].forEach((ev) => document.addEventListener(ev, () => { lastTouch = Date.now(); }, true));
+
+/* ---------- важные сообщения ---------- */
+const told = {};
+function notify(key, ic, title, text, ttl = 10 * 60e3) {
+  S.notices = S.notices.filter((n) => n.key !== key);
+  const n = { id: 'n' + Date.now(), key, ic, title, text, at: Date.now(), until: Date.now() + ttl };
+  S.notices.push(n); S.current = n.id; S.page = null;
+  if (S.mode === 'hidden' && !(S.game && key !== 'gpu')) setMode('compact');      // в игре пробивается только перегрев
+  render();
+}
+function watchStats(s) {
+  S.cpuHist.push(s.cpu); if (S.cpuHist.length > 60) S.cpuHist.shift();
+  S.gpuHist.push(s.gpu ? s.gpu.load : 0); if (S.gpuHist.length > 60) S.gpuHist.shift();
+  const once = (key, cond, make) => {      // условие держится 20 с → одно сообщение в 15 минут
+    told[key] = told[key] || { n: 0, at: 0 };
+    told[key].n = cond ? told[key].n + 1 : 0;
+    if (told[key].n >= 10 && Date.now() - told[key].at > 15 * 60e3) { told[key].at = Date.now(); make(); }
+  };
+  once('ram', s.ram >= 92, () => notify('ram', 'ram', `Memory is almost full · ${s.ram}%`, `${s.ram_used_gb.toFixed(1)} of ${Math.round(s.ram_total_gb)} GB used`));
+  once('gpu', s.gpu && s.gpu.temp >= 87, () => notify('gpu', 'temp', `Graphics card is hot · ${s.gpu.temp}°`, s.gpu.name));
+  once('cpu', s.cpu >= 97, () => notify('cpu', 'cpu', `Processor is busy · ${s.cpu}%`, 'Over 20 seconds already'));
+}
+
+/* ---------- стопка задач ---------- */
+function stack() {
+  const notices = S.notices.map((n) => ({ id: n.id, kind: 'notice', n }));
+  const timers = [...S.timers].sort((a, b) => (b.done - a.done) || (leftOf(a) - leftOf(b)));
+  const list = [...notices, ...(S.rec ? [{ id: 'rec', kind: 'rec' }] : []), ...timers.map((t) => ({ id: t.id, kind: t.done ? 'alarm' : 'timer', t }))];
+  if (S.media) list.push({ id: 'media', kind: 'media' });
+  return list;
+}
+function topOf(list = stack()) {
+  return list.find((a) => a.id === S.current) || list[0] || null;
+}
+function nextOf(list, cur) {
+  if (list.length < 2 || !cur) return null;
+  return list[(list.findIndex((a) => a.id === cur.id) + 1) % list.length];
+}
+function progressOf(a) {
+  if (!a) return 0;
+  if (a.kind === 'alarm') return 1;
+  if (a.kind === 'notice' || a.kind === 'rec') return 0;
+  if (a.kind === 'timer') return 1 - leftOf(a.t) / a.t.total;
+  return S.media && S.media.duration_ms ? S.media.position_ms / S.media.duration_ms : 0;
+}
+const colorOf = (kind) => (kind === 'media' ? 'var(--media)' : kind === 'alarm' || kind === 'rec' ? 'var(--alarm)' : kind === 'notice' ? 'var(--system)' : 'var(--timer)');
+const iconOf = (a, size) => (a.kind === 'rec' ? icon('rec', size) : a.kind === 'media' ? (S.art ? `<img src="${S.art}" alt="">` : icon('note', size)) : icon(a.kind === 'alarm' ? 'bell' : a.kind === 'notice' ? a.n.ic : 'timer', size));
+const nameOf = (a) => (a.kind === 'rec' ? 'Screen recording' : a.kind === 'media' ? 'Music' : a.kind === 'notice' ? a.n.title : a.t.name);
+
+/* ---------- таймеры ---------- */
+function addTimer(min, name) {
+  const total = min * 60000;
+  const t = { id: 't' + Date.now(), name: name || `Timer for ${min} min`, total, end: Date.now() + total, left: null, done: false };
+  S.timers.push(t); S.current = t.id; S.page = null; saveTimers();
+}
+function tickTimers() {
+  let changed = false;
+  for (const t of S.timers) {
+    if (t.done || !t.end) continue;
+    const left = t.end - Date.now();
+    if (left <= 0) {
+      // Закончился: пробивается наверх, даже если островок спрятан.
+      t.done = true; t.end = null; S.current = t.id; S.page = null; changed = true;
+      beep(); render(); setMode('open');
+    } else if (left <= 10000 && S.current !== t.id && S.mode !== 'open') {
+      S.current = t.id; changed = true;
+    }
+  }
+  if (changed) saveTimers();
+  const before = S.notices.length;
+  S.notices = S.notices.filter((n) => n.until > Date.now());
+  if (before !== S.notices.length && !S.notices.length && S.mode === 'open' && !stack().length) S.page = null;
+}
+let audioCtx;
+function beep() {
+  try {
+    audioCtx = audioCtx || new AudioContext();
+    audioCtx.resume();
+    [0, 0.24, 0.48, 1.1, 1.34, 1.58].forEach((at, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = i % 3 === 2 ? 1046 : 784;
+      const t0 = audioCtx.currentTime + at;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.2, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+      o.connect(g).connect(audioCtx.destination); o.start(t0); o.stop(t0 + 0.22);
+    });
+  } catch {}
+}
+
+/* ---------- цвет музыки — из обложки ---------- */
+function tintFromArt(src) {
+  if (!src) { island.style.removeProperty('--media'); bubble.style.removeProperty('--media'); return; }
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 24;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0, 24, 24);
+      const d = g.getImageData(0, 0, 24, 24).data;
+      let R = 0, G = 0, B = 0, W = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+        const w = (mx - mn) / 255 + 0.02;      // насыщенные точки весят больше
+        R += d[i] * w; G += d[i + 1] * w; B += d[i + 2] * w; W += w;
+      }
+      R /= W; G /= W; B /= W;
+      const r = R / 255, gg = G / 255, b = B / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), dd = mx - mn;
+      let h = 0;
+      if (dd > 0.001) h = mx === r ? ((gg - b) / dd) % 6 : mx === gg ? (b - r) / dd + 2 : (r - gg) / dd + 4;
+      h = Math.round((h * 60 + 360) % 360);
+      const color = dd < 0.06 ? '#d6d6dc' : `hsl(${h} 62% 72%)`;   // светлый и не блёклый — читается на чёрном
+      island.style.setProperty('--media', color);
+      bubble.style.setProperty('--media', color);
+    } catch {}
+  };
+  img.src = src;
+}
+
+/* ---------- системные события ---------- */
+function toast(icon, label, value, level) {
+  if (S.mode !== 'compact') return;
+  S.toast = { icon, label, value, level, until: Date.now() + 2400 };
+  render();
+}
+
+/* ---------- жидкое движение ---------- */
+// Чёрные формы живут в отдельном слое с «жидким» фильтром и каждый кадр повторяют
+// положение капсулы и кружков. Цикл работает только пока что-то движется.
+let flowUntil = 0, flowing = false;
+function flow(ms = 1500) {
+  flowUntil = Math.max(flowUntil, performance.now() + ms);
+  if (!flowing) { flowing = true; requestAnimationFrame(sync); }
+}
+function sync() {
+  let shape = null;
+  for (const [el, twin] of twins) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const k = el.offsetWidth ? r.width / el.offsetWidth : 1;
+    twin.style.transform = `translate(${r.left}px, ${r.top}px)`;
+    twin.style.width = r.width + 'px'; twin.style.height = r.height + 'px';
+    twin.style.borderRadius = (parseFloat(cs.borderTopLeftRadius) || 0) * k + 'px';
+    twin.style.opacity = cs.opacity;
+    if (el === island) shape = r;
+  }
+  danceFrame(shape);
+  if (performance.now() < flowUntil) requestAnimationFrame(sync); else flowing = false;
+}
+['transitionrun', 'animationstart', 'mouseover', 'mouseout', 'pointerdown', 'pointerup'].forEach((type) => document.addEventListener(type, () => flow(900), true));
+window.addEventListener('resize', () => flow(300));
+/* ---------- танец под музыку ---------- */
+// Когда в капсуле играет музыка, её кромка идёт волнами в такт настоящему звуку:
+// программа 25 раз в секунду сообщает громкость («level»), капли по краю поднимаются и опускаются.
+// Если уровень узнать нельзя (нет звукового устройства) — мягкий запасной ритм.
+const waves = [...document.querySelectorAll('#goo .wave')];
+const still = { matches: false };   // portfolio: the island dances on every PC, even with animation effects off
+const D = { on: false, level: 0, smooth: 0, avg: 0, kick: 0, lastLevelAt: 0, start: 0 };
+function wantDance() {
+  return !!(S.media && S.media.playing && S.mode !== 'hidden' && S.kind === 'media' && !still.matches);
+}
+function danceCheck() {
+  const want = wantDance();
+  if (want === D.on) return;
+  D.on = want; D.start = performance.now();
+  island.classList.toggle('live', want);
+  invoke('dance', { on: want });
+  if (want) danceLoop(); else flow(600);
+}
+function danceLoop() {
+  if (!D.on) return;
+  flow(200);
+  requestAnimationFrame(danceLoop);
+}
+function danceFrame(r) {
+  const t = performance.now() / 1000;
+  if (D.on && performance.now() - D.lastLevelAt > 600) {
+    // Запасной ритм ~110 ударов в минуту.
+    const beat = (t * 1.83) % 1;
+    D.level = 0.22 + 0.5 * Math.exp(-beat * 5) + 0.08 * Math.sin(t * 7.3);
+  }
+  const target = D.on ? Math.min(1, D.level * 1.9) : 0;
+  D.smooth += (target - D.smooth) * (target > D.smooth ? 0.45 : 0.12);      // быстро вверх, плавно вниз
+  D.avg += (target - D.avg) * 0.04;
+  if (target - D.avg > 0.16 && D.kick < 0.4) D.kick = 1;                     // удар: резкий скачок громкости
+  D.kick *= 0.9;
+  const L = D.smooth, amp = 3 + 9 * L + 5 * D.kick;
+  const live = r && L > 0.02;
+  const wide = S.mode === 'open';      // раскрытая карточка музыки: вся нижняя кромка идёт крупной волной
+  waves.forEach((w, i) => {
+    if (!live) { w.style.opacity = 0; return; }
+    w.style.width = w.style.height = (wide ? 46 : 22) + 'px';
+    if (wide) {
+      const x = r.left + 42 + (r.width - 84) * (i / (waves.length - 1));
+      const out = (3 + 13 * L + 7 * D.kick) * (0.5 + 0.5 * Math.sin(t * (2.6 + (i % 5) * 0.55) + i * 1.3));
+      w.style.opacity = 1;
+      w.style.transform = `translate(${x - 23}px, ${r.bottom - 46 + out}px)`;
+      return;
+    }
+    const bottom = i < 7, n = bottom ? 7 : 5, k = bottom ? i : i - 7;
+    const x = r.left + 20 + (r.width - 40) * (k / (n - 1));
+    const out = amp * L * (0.5 + 0.5 * Math.sin(t * (4.2 + k * 0.9) + k * 1.7 + (bottom ? 0 : 2))) * (bottom ? 1 : 0.5);
+    const y = bottom ? r.bottom - 22 + 1 + out : r.top - 1 - out;
+    w.style.opacity = 1;
+    w.style.transform = `translate(${x - 11}px, ${y}px)`;
+  });
+  // Эквалайзер и кружок музыки дышат тем же звуком.
+  if (D.on) {
+    document.querySelectorAll('#island .eq i').forEach((bar, i) => bar.style.setProperty('--v', (0.22 + 0.78 * L * (0.55 + 0.45 * Math.sin(t * (9 + i * 2.3) + i))).toFixed(3)));
+  }
+  const g = twins[0][1];
+  if (live && r) {       // капсула слегка раздувается на ударе
+    const dx = 0.8 * D.kick, dy = 1.2 * D.kick;      // вбок почти не растёт — иначе тянется к соседним кружкам
+    g.style.transform = `translate(${r.left - dx}px, ${r.top - dy}px)`;
+    g.style.width = r.width + dx * 2 + 'px'; g.style.height = r.height + dy * 2 + 'px';
+  }
+}
+listen('level', (e) => { D.level = Number(e.payload) || 0; D.lastLevelAt = performance.now(); });
+
+function jelly() {
+  island.classList.remove('jelly'); void island.offsetWidth; island.classList.add('jelly');
+}
+let flatTimer;
+function gooMode(mode) {
+  goo.dataset.mode = mode;
+  clearTimeout(flatTimer);
+  // Тонкая полоска спрятанного островка под «жидким» фильтром исчезла бы — там он выключен.
+  if (mode === 'hidden') flatTimer = setTimeout(() => goo.classList.add('flat'), 430); else goo.classList.remove('flat');
+}
+
+/* ---------- отрисовка ---------- */
+let lastSig = '', lastFace = '', lastPageKey = '', lastGlow = null;
+function pageOf(cur) {
+  // Какая страница карточки показана: выбранная, иначе текущая задача, иначе «дом».
+  if (S.page) return S.page;
+  return cur ? 'act' : 'home';
+}
+function signature(list, cur) {
+  return JSON.stringify([
+    list.map((a) => a.id + a.kind), cur && cur.id, S.page, S.newMin, S.mode,
+    S.media && [S.media.title, S.media.artist, S.media.playing, S.media.duration_ms > 0], S.art && S.art.length, S.lyrics && S.lyrics.state, S.snip && [S.snip.kind, S.snip.ok, S.snip.text, S.snip.path],
+    S.procs && S.procs.map((p) => p.name + p.cpu + p.ram_mb), S.gameOn, S.perf, S.perfFail, S.game, S.ai, S.aiOut, S.reminders.map((r) => r.id), S.remError,
+    S.shelf.map((f) => [f.path, f.size, f.missing, f.dir]), S.shelfSel, S.dropping, S.dragOut, S.shelfMsg && S.shelfMsg.text,
+    S.clipImgs.map((m) => m.id), S.clipLast, S.cimgMsg && S.cimgMsg.text, S.radios && JSON.stringify(S.radios), S.radioDenied,
+    S.notes.map((n) => [n.id, n.kind, n.title, n.kind === 'list' ? n.items.map((i) => i.id + i.done) : '']), S.noteCur, S.noteRename, S.clean && JSON.stringify(S.clean), S.cleanMsg,
+    !!S.rec, S.rec && S.rec.audio, S.recAudio, S.recBusy, S.recLast && (S.recLast.path || S.recLast.error),
+    S.outs && S.outs.map((o) => o.id + o.default), S.periph && JSON.stringify(S.periph.devices.map((d) => [d.name, periphPct(d), d.charging, d.full, !!d.stale])), S.periph && S.periph.note,
+    S.timers.map((t) => [t.id, !!t.end, t.done]), S.toast && [S.toast.label, S.toast.value, S.toast.icon, S.toast.level],
+    today(), S.mini, S.weather && S.weather.stamp, S.city && S.city.name, S.cityError,
+    S.dock.map((d) => d.path || d.id), S.running && S.running.length, !!S.stats, S.stats && !!S.stats.gpu,
+    S.clips.length, S.clips[0], S.copied, S.mic, S.auto, S.power, S.clipQuery, S.textDone, S.confirm, S.audio && S.audio.device,
+  ]);
+}
+
+function render() {
+  const list = stack(), cur = topOf(list);
+  const sig = signature(list, cur);
+  if (sig !== lastSig) {
+    lastSig = sig;
+    const page = pageOf(cur);
+    // Пока открыто мини-окно, капсула служит ему шапкой: развернуть и закрыть.
+    const miniBar = false;      // у мини-окна теперь своя шапка (src/shell.html)
+    S.kind = S.toast && S.mode === 'compact' ? 'system' : miniBar ? 'mini'
+      : S.mode === 'open' ? (page === 'act' ? cur.kind : page === 'new' ? 'timer' : 'idle')
+      : cur ? cur.kind : 'idle';
+    S.side = miniBar ? cur : nextOf(list, cur);    // кто сидит в кружке справа
+    island.dataset.kind = S.kind === 'notice' ? 'system' : S.kind;
+    island.dataset.app = S.kind === 'mini' ? S.mini.id : '';
+    const keep = card.querySelector('.scroll');
+    const scrollTop = keep ? keep.scrollTop : 0;
+    // Поле, в котором сейчас печатают, переживает пересборку: текст, курсор и фокус возвращаются.
+    const field = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) ? document.activeElement : null;
+    const typed = field && { id: field.id, value: field.value, at: field.selectionStart };
+    compact.innerHTML = compactHTML(cur);
+    card.innerHTML = cardHTML(list, cur, page);
+    motion(cur, page);
+    const area = card.querySelector('.scroll'); if (area) area.scrollTop = scrollTop;
+    const again = typed && typed.id && document.getElementById(typed.id);
+    if (again) { again.value = typed.value; again.focus(); try { again.setSelectionRange(typed.at, typed.at); } catch {} }
+    bubble.innerHTML = bubbleHTML(S.side);
+    bubble.dataset.a = S.kind === 'mini' ? 'open' : 'next';
+    buddy.classList.toggle('lit', S.mini.id === 'claude');
+    update(list, cur);        // сначала цифры, потом замер размеров
+    layout(list);
+    if (selftest) { clearTimeout(mapTimer); mapTimer = setTimeout(writeMap, 700); }
+    danceCheck();
+  }
+  update(list, cur);
+}
+
+// Что из содержимого сменилось — то и «всплывает»; заодно капсула пружинит.
+function motion(cur, page) {
+  const face = [S.mode, S.kind, S.mode === 'compact' && cur && cur.id, S.toast && S.toast.label, S.mini.id].join('|');
+  if (face !== lastFace) {
+    if (lastFace) { compact.classList.remove('swap'); void compact.offsetWidth; compact.classList.add('swap'); jelly(); }
+    lastFace = face;
+  }
+  const body = card.querySelector('.body');
+  const pageKey = S.mode === 'open' ? page + '|' + (page === 'act' && cur ? cur.id : '') : '';
+  if (body && pageKey && pageKey !== lastPageKey) {
+    body.classList.add('swap');
+    body.querySelectorAll('.dock, .hours, .presets, .row').forEach((group) => [...group.children].forEach((el, i) => el.style.setProperty('--i', i)));
+  }
+  lastPageKey = pageKey;
+  // Подсветка вкладки перетекает со старого места на новое, растягиваясь по пути.
+  const foot = card.querySelector('.nav'), on = card.querySelector('.nt.on');
+  if (foot && on) {
+    const glow = document.createElement('i'); glow.className = 'tabglow';
+    const x = on.offsetLeft, w = on.offsetWidth;
+    glow.style.width = w + 'px'; glow.style.transform = `translateX(${x}px)`;
+    foot.prepend(glow);
+    if (lastGlow != null && lastGlow !== x && S.mode === 'open' && glow.animate) {
+      const from = Math.min(lastGlow, x), span = Math.abs(lastGlow - x) + w;
+      glow.animate([
+        { transform: `translateX(${lastGlow}px) scaleX(1)` },
+        { transform: `translateX(${from}px) scaleX(${span / w})`, offset: 0.42 },
+        { transform: `translateX(${x}px) scaleX(1)` },
+      ], { duration: 460, easing: 'cubic-bezier(0.3, 0.9, 0.3, 1)' });
+    }
+    lastGlow = x;
+  }
+  flow();
+}
+
+function compactHTML(cur) {
+  let ic, label, val;
+  if (S.kind === 'mini') {
+    const web = S.dock.find((d) => d.id === S.mini.id);
+    const pic = S.mini.id === 'claude' ? icon('spark') : web ? `<img class="c-art" src="${favicon(web.url)}" alt="">` : icon('globe');
+    return `<div class="c-main bar"><span class="c-ic">${pic}</span><span class="c-label">${esc(S.mini.title || '')} <span>· ${S.mini.full ? 'full screen' : 'mini window'}</span></span>
+      <button class="c-btn" data-a="mini-full" aria-label="${S.mini.full ? 'Back to mini window' : 'Full screen'}">${icon(S.mini.full ? 'shrink' : 'expand', 16)}</button>
+      <button class="c-btn" data-a="mini-close" aria-label="Close window">${icon('x', 16)}</button></div>`;
+  }
+  if (S.toast) {
+    ic = icon(S.toast.icon); label = esc(S.toast.label);
+    val = (S.toast.level == null ? '' : `<span class="lvl"><i style="width:${clamp(S.toast.level) * 100}%"></i></span>`) + esc(S.toast.value);
+  } else if (!cur) {
+    const w = S.weather;
+    ic = w ? icon(sky(w.code, w.day)[0]) : icon('calendar');
+    label = (w ? `<b>${deg(w.t)}</b> <span>· ` : '<span>') + esc(today()) + '</span>';
+    val = '<span data-b="now"></span>';
+  } else if (cur.kind === 'rec') {
+    ic = '<i class="recdot"></i>'; label = 'Recording'; val = '<span data-b="recft"></span>';
+  } else if (cur.kind === 'notice') {
+    ic = icon(cur.n.ic); label = esc(cur.n.title); val = icon('info', 16);
+  } else if (cur.kind === 'alarm') {
+    ic = icon('bell'); label = 'Time’s up <span>· ' + esc(cur.t.name) + '</span>'; val = icon('check', 16);
+  } else if (cur.kind === 'timer') {
+    ic = icon(cur.t.end ? 'timer' : 'pause'); label = esc(cur.t.name); val = '<span data-b="left"></span>';
+  } else {
+    const m = S.media;
+    ic = S.art ? `<img class="c-art" src="${S.art}" alt="">` : icon('note');
+    label = esc(m.title) + (m.artist ? ` <span>— ${esc(m.artist)}</span>` : '');
+    val = eq(m.playing);
+  }
+  // Оранжевая точка — микрофоном сейчас кто-то пользуется (как на iPhone).
+  const dot = S.mic.app && !S.toast ? `<i class="micdot ${S.mic.muted ? 'off' : ''}" title="Microphone: ${esc(S.mic.app)}"></i>` : '';
+  return `<button class="c-main" data-a="open" aria-label="Open the island"><span class="c-ic">${ic}</span><span class="c-label">${label}</span><span class="c-val">${val}</span>${dot}</button>`;
+}
+
+function bubbleHTML(next) {
+  if (!next) return '';
+  bubble.style.color = colorOf(next.kind);
+  bubble.setAttribute('aria-label', 'Show: ' + nameOf(next));
+  return `${iconOf(next, 16)}<svg class="r" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="17.1" pathLength="100" data-b="bring"/></svg>`;
+}
+
+/* --- страницы карточки --- */
+function pageAct(cur) {
+  if (cur.kind === 'rec') {
+    return `
+      <div class="row">
+        <div class="art rec">${icon('rec', 26)}</div>
+        <div class="grow"><div class="title">Recording the screen</div><div class="sub">${icon(S.rec.audio ? 'volume' : 'mute', 14)}${S.rec.audio ? 'with system sound' : 'muted'} · the island is not visible in the recording</div></div>
+        <div class="big" data-b="recft"></div>
+      </div>
+      <div class="buttons"><button class="cap fill grow rec-stop" data-a="rec-stop" ${S.recBusy ? 'disabled' : ''}>${icon('stop', 16)}${S.recBusy ? 'Saving…' : 'Stop and save'}</button></div>`;
+  }
+  if (cur.kind === 'notice') {
+    return `
+      <div class="row">
+        <div class="art">${icon(cur.n.ic, 26)}</div>
+        <div class="grow"><div class="title">${esc(cur.n.title)}</div><div class="sub">${esc(cur.n.text || '')}</div></div>
+      </div>
+      <div class="buttons"><button class="cap fill grow" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}Got it</button></div>`;
+  }
+  if (cur.kind === 'alarm') {
+    return `
+      <div class="row">
+        <div class="art">${icon('bell', 26)}</div>
+        <div class="grow"><div class="title">Time’s up</div><div class="sub">${icon('timer', 14)}${esc(cur.t.name)}</div></div>
+      </div>
+      <div class="buttons">
+        <button class="cap fill grow" data-a="remove" data-v="${cur.id}">${icon('check', 16)}Done</button>
+        <button class="cap" data-a="again" data-v="${cur.id}">${icon('plus', 16)}5 more min</button>
+      </div>`;
+  }
+  if (cur.kind === 'timer') {
+    const t = cur.t;
+    return `
+      <div class="row">
+        <button class="round tint" data-a="pause" data-v="${t.id}" aria-label="${t.end ? 'Pause' : 'Continue'}">${solid(t.end ? 'pause' : 'play', 20)}</button>
+        <button class="round" data-a="more" data-v="${t.id}" aria-label="Add a minute">+1</button>
+        <button class="round" data-a="remove" data-v="${t.id}" aria-label="Remove timer">${icon('x')}</button>
+        <div class="grow right">
+          <div class="sub">${icon(t.end ? 'timer' : 'pause', 14)}<span data-b="until"></span></div>
+          <div class="digits" data-b="left"></div>
+        </div>
+      </div>
+      <div class="track thin"><i data-b="tbar"></i></div>`;
+  }
+  const m = S.media;
+  return `
+    <div class="row">
+      ${S.art ? `<img class="art" src="${S.art}" alt="">` : `<div class="art">${icon('note', 26)}</div>`}
+      <div class="grow"><div class="title">${esc(m.title)}</div><div class="sub">${esc(m.artist || 'Unknown artist')}</div></div>
+      ${eq(m.playing, true)}
+    </div>
+    ${S.lyrics ? (S.lyrics.state === 'ok' ? '<div class="lyr" data-b="lyr"><div class="l-side"></div><div class="l-now"></div><div class="l-side"></div></div>' : `<div class="lyr wait"><div class="hint">${icon('text', 13)}looking for the lyrics…</div></div>`) : ''}
+    ${m.duration_ms ? '<div class="scrub"><span data-b="mpos"></span><div class="seekzone" role="slider" aria-label="Seek"><div class="track"><i data-b="mbar"></i></div></div><span data-b="mleft"></span></div>' : ''}
+    <div class="transport">
+      <button class="glyph" data-a="m-prev" aria-label="Previous track">${solid('prev', 24)}</button>
+      <button class="glyph" data-a="m-toggle" aria-label="${m.playing ? 'Pause' : 'Play'}">${solid(m.playing ? 'pause' : 'play', 30)}</button>
+      <button class="glyph" data-a="m-next" aria-label="Next track">${solid('next', 24)}</button>
+    </div>
+    <div class="vol slim">${icon(S.audio && S.audio.muted ? 'mute' : 'volume', 17)}<input type="range" id="vol" min="0" max="100" value="${S.audio ? S.audio.volume : 50}" aria-label="Volume" ${S.audio || !T ? '' : 'disabled'}><b data-b="vol">${S.audio ? S.audio.volume : '—'}</b></div>`;
+}
+
+function pageNew() {
+  return `
+    <div class="stepper">
+      <button class="round" data-a="minus" aria-label="One minute less">${icon('minus')}</button>
+      <div class="num"><div class="digits">${S.newMin}</div><small>minutes</small></div>
+      <button class="round" data-a="plus" aria-label="One minute more">${icon('plus')}</button>
+    </div>
+    <div class="presets">${PRESETS.map((n) => `<button class="cap ${n === S.newMin ? 'on' : ''}" data-a="preset" data-v="${n}" aria-label="${n} minutes">${n}</button>`).join('')}</div>
+    <div class="buttons">
+      <input class="field grow" id="tname" type="text" maxlength="24" placeholder="Name (optional)" autocomplete="off" spellcheck="false" aria-label="Timer name">
+      <button class="cap fill" data-a="start">${solid('play', 16)}Start</button>
+    </div>`;
+}
+
+function dockHTML() {
+  const items = S.dock.map((d, i) => {
+    const pic = d.type === 'web' ? `<img src="${favicon(d.url)}" alt="">` : d.icon ? `<img src="${d.icon}" alt="">` : `<span class="mono">${esc(d.name.slice(0, 1))}</span>`;
+    const on = d.type === 'web' && S.mini.id === d.id;
+    return `<button class="app ${on ? 'on' : ''}" data-a="dock" data-v="${i}" aria-label="${esc(d.name)}" title="${esc(d.name)}">${pic}</button>`;
+  }).join('');
+  return `<div class="dock">
+    <button class="app spark ${S.mini.id === 'claude' ? 'on' : ''}" data-a="claude" aria-label="Claude" title="Claude">${bugIcon(26)}</button>
+    ${items}
+    <button class="app add" data-a="page" data-v="add" aria-label="Pin an app" title="Pin an app">${icon('plus', 20)}</button>
+  </div>`;
+}
+
+function pageHome() {
+  const w = S.weather, s = S.stats;
+  const weather = w
+    ? `<div class="t-top">${icon(sky(w.code, w.day)[0], 26)}<span class="t-big">${deg(w.t)}</span></div>
+       <div class="t-name">${esc(S.city ? S.city.name : '')} · ${sky(w.code, w.day)[1]}</div>
+       <div class="t-sub">${w.rainIn != null ? `${icon('drop', 13)}rain in ~${w.rainIn} min` : `${icon('temp', 13)}feels like ${deg(w.feels)}`}</div>`
+    : `<div class="t-top">${icon('cloud', 26)}<span class="t-big">—</span></div><div class="t-name">Weather</div><div class="t-sub">${icon('pin', 13)}${S.city ? 'loading…' : 'choose a city'}</div>`;
+  const line = (ic, name, key) => `<div class="m-row">${icon(ic, 15)}<span class="m-name">${name}</span><span class="m-bar"><i data-b="${key}bar"></i></span><span class="m-val" data-b="${key}"></span></div>`;
+  const pc = s
+    ? line('cpu', 'CPU', 'cpu') + line('ram', 'RAM', 'ram') + (s.gpu ? line('gpu', 'GPU', 'gpu') : line('down', 'Network', 'net'))
+    : `<div class="t-name">Computer</div><div class="t-sub">${icon('cpu', 13)}collecting data…</div>`;
+  const lastImg = S.clipLast === 'image' && S.clipImgs[0];
+  const clip = lastImg
+    ? `<div class="t-img"><img src="${lastImg.url}" alt=""></div><div class="t-sub">${icon('image', 13)}picture · ${lastImg.w}×${lastImg.h}</div>`
+    : S.clips.length
+    ? `<div class="t-clip">${esc(S.clips[0].slice(0, 110))}</div><div class="t-sub">${icon('clip', 13)}in the clipboard · ${S.clips.length}</div>`
+    : `<div class="t-top">${icon('clip', 26)}</div><div class="t-name">Clipboard</div><div class="t-sub">${icon('info', 13)}empty for now</div>`;
+  const ai = aiNow();
+  return `
+    <div class="ask">${icon('search', 17)}<input class="field grow" id="ask" type="text" placeholder="Search, ask AI or calculate: 15% of 2400 · 100 usd в eur" autocomplete="off" spellcheck="false" aria-label="Search or question">
+      <button class="cap" data-a="ask-google" title="Enter">${icon('globe', 15)}Google</button>
+      <button class="cap" data-a="ask-ai" title="Ctrl+Enter">${icon('spark', 15)}${ai[1]}</button>
+      <button class="tab" data-a="ask-next" aria-label="Switch AI" title="Switch AI: ChatGPT, Gemini, Claude, Duck.ai, Perplexity, Copilot">${icon('restart')}</button></div>
+    <button class="calc" data-b="calc" data-a="calc-copy">${icon('gauge', 15)}<b></b><span></span></button>
+    <div class="tiles three">
+      <button class="tile" data-a="page" data-v="${S.city || !T ? 'weather' : 'city'}" aria-label="Weather in detail">${weather}</button>
+      <button class="tile" data-a="page" data-v="pc" aria-label="Computer in detail">${pc}</button>
+      <button class="tile" data-a="page" data-v="clip" aria-label="Clipboard">${clip}</button>
+    </div>
+    ${shelfRow()}
+    ${devRow()}
+    ${S.mic.app ? `<div class="microw">${icon(S.mic.muted ? 'micoff' : 'mic', 16)}<span class="grow">Microphone: <b>${esc(S.mic.app)}</b>${S.mic.muted ? ' · off' : ''}</span><button class="cap small" data-a="mic-toggle">${icon(S.mic.muted ? 'mic' : 'micoff', 14)}${S.mic.muted ? 'Turn on' : 'Turn off'}</button></div>` : ''}
+    ${dockHTML()}`;
+}
+
+function pageClip() {
+  if (!S.clips.length && !S.clipImgs.length) return `<div class="row"><div class="art">${icon('clip', 26)}</div><div class="grow"><div class="title">Clipboard</div><div class="sub wrap">Copy text or a picture anywhere — it shows up here. History lives only until shutdown Saar.</div></div></div>`;
+  const imgs = clipImgsHTML();
+  const clear = `<button class="cap small" data-a="clip-clear">${icon('trash', 14)}Clear</button>`;
+  if (!S.clips.length) return `${imgs}<div class="buttons"><span class="hint grow">${icon('info', 13)}Click a picture — back to the clipboard · arrow — save as a file</span>${clear}</div>`;
+  const q = S.clipQuery.trim().toLowerCase();
+  const items = S.clips.map((text, i) => ({ text, i })).filter((c) => !q || c.text.toLowerCase().includes(q))
+    .map((c) => `<button class="clipitem" data-a="clip" data-v="${c.i}">${icon(S.copied === c.i ? 'check' : /^https?:\/\//.test(c.text) ? 'globe' : 'clip', 15)}<span>${esc(c.text.slice(0, 160))}</span></button>`).join('');
+  return `${imgs}<input class="field" id="clipq" type="text" placeholder="Search history" value="${esc(S.clipQuery)}" autocomplete="off" spellcheck="false" aria-label="Search clipboard history" style="width:100%;margin-bottom:6px">
+    <div class="scroll">${items || `<div class="hint pad">${icon('info', 13)}Nothing found</div>`}</div>
+    <div class="buttons"><span class="hint grow">${icon('info', 13)}Click — copy again</span>${clear}</div>`;
+}
+
+// Преобразования текста: всё считается на месте, без интернета.
+const LAY_EN = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
+const LAY_RU = 'ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,';
+const TRANSLIT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g' };
+const TEXT_OPS = [
+  ['Layout', (t) => { const ru = (t.match(/[а-яё]/gi) || []).length, en = (t.match(/[a-z]/gi) || []).length; const [from, to] = ru >= en ? [LAY_RU, LAY_EN] : [LAY_EN, LAY_RU]; return [...t].map((c) => { const k = from.indexOf(c); return k >= 0 ? to[k] : c; }).join(''); }],
+  ['UPPER', (t) => t.toUpperCase()],
+  ['lower', (t) => t.toLowerCase()],
+  ['Each Word', (t) => t.toLowerCase().replace(/(^|[\s\-«"(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())],
+  ['Sentence', (t) => t.toLowerCase().replace(/(^|[.!?…]\s+|\n)(\p{L})/gu, (m, a, b) => a + b.toUpperCase())],
+  ['Translit', (t) => [...t].map((c) => { const l = c.toLowerCase(); if (!(l in TRANSLIT)) return c; const r = TRANSLIT[l]; return c === l ? r : r.charAt(0).toUpperCase() + r.slice(1); }).join('')],
+  ['Remove line breaks', (t) => t.replace(/\s*\n+\s*/g, ' ').trim()],
+  ['Extra spaces', (t) => t.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()],
+  ['JSON nice', (t) => JSON.stringify(JSON.parse(t), null, 2)],
+  ['JSON into one line', (t) => JSON.stringify(JSON.parse(t))],
+  ['→ Base64', (t) => btoa(String.fromCharCode(...new TextEncoder().encode(t)))],
+  ['Base64 →', (t) => new TextDecoder().decode(Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))],
+];
+function textStats() {
+  const t = S.text;
+  return `${[...t].length} chars · ${(t.trim().match(/\S+/g) || []).length} words · ${t ? t.split('\n').length : 0} p.`;
+}
+function pageText() {
+  return `<textarea class="field area short" id="text" placeholder="Paste or type text, then pick an action" spellcheck="false" aria-label="Text">${esc(S.text)}</textarea>
+    <div class="ops">${TEXT_OPS.map((op, i) => `<button class="cap" data-a="text-op" data-v="${i}">${esc(op[0])}</button>`).join('')}</div>
+    <div class="buttons"><span class="hint grow">${icon(S.textDone ? 'check' : 'text', 13)}<span data-b="textstats">${esc(S.textDone || textStats())}</span></span>
+      <button class="cap small" data-a="translate">${icon('translate', 14)}Translate</button><button class="cap small" data-a="text-paste">${icon('clip', 14)}From the clipboard</button><button class="cap small" data-a="text-copy">${icon('check', 14)}Copy</button></div>`;
+}
+
+function pageControl() {
+  const a = S.audio, ask = S.confirm;
+  const power = [['lock', 'lock', 'Lock'], ['sleep', 'moon', 'Sleep'], ['restart', 'restart', 'Restart'], ['shutdown', 'power', 'Shut down']]
+    .map(([id, ic, name]) => `<button class="tile small ${ask === id ? 'ask' : ''}" data-a="power" data-v="${id}">${icon(ic, 20)}<span>${ask === id ? 'Press again' : name}</span></button>`).join('');
+  const outs = S.outs == null ? `<div class="hint pad">${icon('volume', 13)}looking for devices…</div>`
+    : !S.outs.length ? `<div class="hint pad">${icon('info', 13)}No sound output devices</div>`
+    : S.outs.map((o) => { const [title, sub] = outName(o.name); return `<button class="out ${o.default ? 'on' : ''}" data-a="out" data-v="${esc(o.id)}">${icon(outIcon(o.name), 18)}<span class="grow"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${o.default ? icon('check', 16) : ''}</button>`; }).join('');
+  const P = S.periph;
+  const devs = P && P.devices.length ? P.devices.map(devCard).join('')
+    : `<div class="dev empty">${icon('mouse', 22)}<span>${esc(P ? P.note || 'Devices Logitech not found' : 'Looking for the mouse…')}</span><small>Charge is read straight from the receiver Lightspeed — G HUB not needed</small></div>`;
+  return `
+    <div class="ctl-grid">
+      <div>
+        <div class="sect first">${icon('volume', 13)}Sound</div>
+        <div class="vol">${icon(a && a.muted ? 'mute' : 'volume', 18)}<input type="range" id="vol" min="0" max="100" value="${a ? a.volume : 50}" aria-label="Volume" ${a ? '' : 'disabled'}><b data-b="vol">${a ? a.volume : '—'}</b></div>
+        <div class="outs">${outs}</div>
+      </div>
+      <div>
+        <div class="sect first">${icon('mouse', 13)}Devices<span class="grow"></span><button class="tab" data-a="periph-refresh" aria-label="Refresh charge" title="Refresh charge">${icon('restart')}</button></div>
+        ${devs}
+      </div>
+    </div>
+    ${linksHTML()}
+    <div class="sect">${icon('power', 13)}Power<span class="grow"></span><span class="hint">${icon('info', 13)}sleep, restart and shut down — on the second press</span></div>
+    <div class="tiles four power-row">${power}</div>`;
+}
+
+function pageSettings() {
+  const key = (k) => `<kbd>${k}</kbd>`;
+  return `
+    <div class="set">${icon('power', 18)}<span class="grow">Start with Windows</span><button class="switch ${S.auto ? 'on' : ''}" data-a="auto" role="switch" aria-checked="${!!S.auto}" aria-label="Start with Windows"><i></i></button></div>
+    <div class="set">${icon('keyboard', 18)}<span class="grow">Hide or show the island</span>${key('Ctrl')}${key('Shift')}${key('Space')}</div>
+    <div class="set">${bugIcon(20)}<span class="grow">Open or close Claude</span>${key('Ctrl')}${key('Alt')}${key('Space')}</div>
+    <div class="set">${icon('info', 18)}<span class="grow">Mouse wheel over the island: up — hide, down — open</span></div>
+    <div class="buttons"><span class="hint grow">${icon('info', 13)}Saar ${esc(S.version)}</span><button class="cap small" data-a="quit">${icon('x', 14)}Exit Saar</button></div>`;
+}
+
+
+function pageWeather() {
+  const w = S.weather;
+  if (!w) return `<div class="row"><div class="art">${icon('cloud', 26)}</div><div class="grow"><div class="title">Weather</div><div class="sub">No data — check the internet or the city</div></div></div>
+    <div class="buttons"><button class="cap grow" data-a="page" data-v="city">${icon('pin', 16)}Choose a city</button></div>`;
+  const [ic, word] = sky(w.code, w.day);
+  const today = w.days[0] || { min: w.t, max: w.t };
+  // Ближайшие часы: линия температуры, над ней цифры, под ней небо и вероятность осадков.
+  const hs = w.hours.slice(0, 8), lo = Math.min(...hs.map((h) => h.t)), hi = Math.max(...hs.map((h) => h.t));
+  const yOf = (t) => 30 + (1 - (hi > lo ? (t - lo) / (hi - lo) : 0.5)) * 26;
+  const line = hs.map((h, i) => `${(i + 0.5) * 100},${yOf(h.t).toFixed(1)}`).join(' ');
+  const hours = `<div class="wx-hours">
+      <svg viewBox="0 0 ${hs.length * 100} 64" preserveAspectRatio="none" aria-hidden="true"><polygon points="50,64 ${line} ${hs.length * 100 - 50},64"/><polyline points="${line}"/></svg>
+      ${hs.map((h, i) => `<div class="wx-h" style="--y:${yOf(h.t).toFixed(1)}px"><b>${deg(h.t)}</b><i></i><span class="wx-sky">${icon(sky(h.code, h.day)[0], 17)}</span><span>${i ? pad(h.h) + ':00' : 'now'}</span><small>${h.pp >= 20 ? icon('drop', 10) + h.pp + '%' : ''}</small></div>`).join('')}
+    </div>`;
+  // Неделя: полоска показывает, где диапазон дня лежит внутри диапазона всей недели.
+  const ds = w.days.slice(0, 7), wlo = Math.min(...ds.map((d) => d.min)), whi = Math.max(...ds.map((d) => d.max)), span = whi - wlo || 1;
+  const days = ds.map((d, i) => `<div class="wx-d ${i ? '' : 'now'}"><span>${new Date(d.d).toLocaleDateString('en-GB', { weekday: 'short' })}</span>${icon(sky(d.code)[0], 16)}<em>${deg(d.min)}</em><u><i style="left:${((d.min - wlo) / span * 100).toFixed(1)}%;right:${((whi - d.max) / span * 100).toFixed(1)}%"></i></u><b>${deg(d.max)}</b></div>`).join('');
+  const uv = w.uv == null ? '—' : Math.round(w.uv) + (w.uv < 3 ? ' · low' : w.uv < 6 ? ' · medium' : w.uv < 8 ? ' · high' : ' · dangerous');
+  const fact = (icn, label, value) => `<div class="wx-f"><span>${icon(icn, 13)}${label}</span><b>${value}</b></div>`;
+  const soon = w.rainIn != null ? `<span class="wx-soon wet">${icon(w.t <= 0 ? 'snow' : 'rain', 14)}${w.t <= 0 ? 'snow' : 'rain'} in ~${w.rainIn} min</span>` : `<span class="wx-soon">${icon('check', 14)}no rain in the next hour</span>`;
+  return `
+    <div class="wx-hero">
+      <div class="wx-now">${icon(ic, 40)}<b>${deg(w.t)}</b></div>
+      <div class="grow"><div class="title">${word.charAt(0).toUpperCase() + word.slice(1)}</div>
+        <div class="sub">${icon('temp', 14)}feels like ${deg(w.feels)}<span class="dot"></span>${icon('up', 13)}${deg(today.max)}<span class="wx-low">${icon('down', 13)}${deg(today.min)}</span></div>
+        ${soon}</div>
+      <button class="cap small" data-a="page" data-v="city" aria-label="Change city">${icon('pin', 14)}${esc(S.city.name)}</button>
+    </div>
+    <div class="wx-grid">
+      <div>
+        ${hours}
+        <div class="wx-facts">
+          ${fact('wind', 'Wind', Math.round(w.wind) + ' m/s')}
+          ${fact('drop', 'Humidity', w.hum != null ? Math.round(w.hum) + '%' : '—')}
+          ${fact('gauge', 'Pressure', w.press != null ? Math.round(w.press * 0.75006) + ' mm' : '—')}
+          ${fact('sun', 'UV index', uv)}
+          ${fact('rain', 'Precipitation', w.rain != null ? w.rain.toFixed(1).replace('.', ',') + ' mm' : '—')}
+          ${fact('sunrise', 'Sun', w.rise && w.set ? clock(new Date(w.rise)) + '–' + clock(new Date(w.set)) : '—')}
+        </div>
+      </div>
+      <div class="wx-week"><div class="wx-cap">${icon('calendar', 13)}Week<span class="grow"></span>min · max</div>${days}</div>
+    </div>`;
+}
+
+function pageCity() {
+  return `
+    <div class="row"><div class="art">${icon('pin', 26)}</div><div class="grow"><div class="title">City for the weather</div><div class="sub">${S.cityError ? esc(S.cityError) : 'Type a name and press “Save”'}</div></div></div>
+    <div class="buttons">
+      <input class="field grow" id="city" type="text" placeholder="For example, Tallinn" value="${esc(S.city ? S.city.name : '')}" autocomplete="off" spellcheck="false" aria-label="City name">
+      <button class="cap fill" data-a="city-save">${icon('check', 16)}Save</button>
+    </div>`;
+}
+
+function spark(values, color) {
+  if (values.length < 2) return '';
+  const pts = values.map((v, i) => `${(i / 59 * 100).toFixed(1)},${(22 - clamp(v / 100) * 20).toFixed(1)}`).join(' ');
+  return `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+}
+function pagePc() {
+  const s = S.stats;
+  if (!s) return `<div class="row"><div class="art">${icon('cpu', 26)}</div><div class="grow"><div class="title">Computer</div><div class="sub">Collecting data…</div></div></div>`;
+  const row = (ic, name, key, extra) => `<div class="p-row">${icon(ic, 18)}<div class="p-main"><div class="p-head"><span>${name}</span><b data-b="${key}"></b></div><div class="track"><i data-b="${key}bar"></i></div>${extra || ''}</div></div>`;
+  return `
+    <div class="p-chart"><svg viewBox="0 0 100 24" preserveAspectRatio="none" data-b="chart" aria-hidden="true"></svg><span>${icon('cpu', 13)}CPU${s.gpu ? ` <i></i>${icon('gpu', 13)}GPU` : ''} · last 2 minutes</span></div>
+    ${row('cpu', 'Processor', 'cpu')}
+    ${row('ram', 'Memory', 'ram', '<small data-b="ramgb"></small>')}
+    ${s.gpu ? row('gpu', esc(s.gpu.name || 'Graphics card'), 'gpu', '<small data-b="gpuinfo"></small>') : ''}
+    ${S.power && S.power.has_battery ? `<div class="p-net">${icon(S.power.plugged ? 'bolt' : 'battery', 16)}<span>Battery</span><b>${S.power.percent}%</b><span>${S.power.plugged ? '· charging' : '· on battery'}</span></div>` : ''}
+    <div class="p-net">${icon('down', 16)}<span>Download</span><b data-b="netdown"></b><span class="dot"></span>${icon('upload', 16)}<span>Upload</span><b data-b="netup"></b></div>
+    ${cleanHTML()}`;
+}
+
+function pageAdd() {
+  const pinned = (key) => S.dock.some((d) => (d.path || d.id) === key);
+  const mark = (on) => `<span class="tick ${on ? 'on' : ''}">${on ? icon('check', 14) : icon('plus', 14)}</span>`;
+  const apps = S.running === null ? `<div class="hint pad">${icon('grid', 13)}Checking what’s open…</div>`
+    : !S.running.length ? `<div class="hint pad">${icon('info', 13)}Open the app you need — it will appear here</div>`
+    : S.running.map((a, i) => `<button class="pick" data-a="pin-app" data-v="${i}">${a.icon ? `<img src="${a.icon}" alt="">` : `<span class="mono">${esc(a.name.slice(0, 1))}</span>`}<span>${esc(a.name)}</span>${mark(pinned(a.path))}</button>`).join('');
+  const webs = WEB_PRESETS.map((w, i) => `<button class="pick" data-a="pin-web" data-v="${i}"><img src="${favicon(w.url)}" alt=""><span>${esc(w.name)}</span>${mark(pinned(w.id))}</button>`).join('');
+  const custom = S.dock.filter((d) => d.type === 'web' && !WEB_PRESETS.some((w) => w.id === d.id))
+    .map((d) => `<button class="pick" data-a="unpin" data-v="${esc(d.id)}"><img src="${favicon(d.url)}" alt=""><span>${esc(d.name)}</span>${mark(true)}</button>`).join('');
+  return `
+    <div class="scroll">
+      <div class="sec">${icon('grid', 13)}Open apps</div>${apps}
+      <div class="sec">${icon('globe', 13)}Services in a mini window</div>${webs}${custom}
+    </div>
+    <div class="buttons">
+      <input class="field grow" id="url" type="text" placeholder="My own site: example.com" autocomplete="off" spellcheck="false" aria-label="Site address">
+      <button class="cap" data-a="pin-url">${icon('plus', 16)}Add</button>
+    </div>`;
+}
+
+function cardHTML(list, cur, page) {
+  const body = page === 'act' ? pageAct(cur) : page === 'new' ? pageNew() : page === 'weather' ? pageWeather()
+    : page === 'city' ? pageCity() : page === 'pc' ? pagePc() : page === 'add' ? pageAdd()
+    : page === 'clip' ? pageClip() : page === 'shelf' ? pageShelf() : page === 'note' ? pageNote() : page === 'settings' ? pageSettings()
+    : page === 'ai' ? pageAi() : page === 'screen' ? pageScreen() : page === 'game' ? pageGame() : page === 'text' ? pageText() : page === 'control' ? pageControl() : pageHome();
+  // Вкладки сверху: большие, с подписями — всё главное в одно нажатие.
+  const at = page === 'city' ? 'weather' : page === 'add' ? 'home' : page;
+  const nav = NAV.map(([v, ic, label]) => `<button class="nt ${at === v ? 'on' : ''}" data-a="page" data-v="${v === 'weather' && !S.city && T ? 'city' : v}">${icon(ic, 19)}<span>${label}</span></button>`).join('');
+  const tabs = list.map((a) => `<button class="tab ${page === 'act' && cur && a.id === cur.id ? 'on' : ''}" style="--tab:${colorOf(a.kind)}" data-a="tab" data-v="${a.id}" aria-label="${esc(nameOf(a))}">${iconOf(a)}</button>`).join('');
+  const plus = `<button class="tab ${page === 'new' ? 'on' : ''}" style="--tab:var(--timer)" data-a="page" data-v="new" aria-label="New timer">${icon('timer')}<sup>+</sup></button>`;
+  const player = page === 'act' && cur && cur.kind === 'media' ? `<button class="cap small" data-a="m-open">${icon('open', 14)}Player</button>` : '';
+  return `<div class="nav">${nav}</div><div class="body">${body}</div><div class="foot">${tabs}${plus}<span class="grow"></span>${player}<button class="cap small" data-a="collapse">${icon('up', 14)}Collapse</button><button class="tab" data-a="hide" aria-label="Hide the island completely" title="Hide completely — bring back: wheel down at the screen edge or Ctrl+Shift+Space">${icon('eyeoff')}</button></div>`;
+}
+
+// Меняющиеся цифры и полоски — без пересборки разметки, чтобы не терять нажатия.
+function update(list = stack(), cur = topOf(list)) {
+  const set = (key, text) => document.querySelectorAll(`[data-b="${key}"]`).forEach((el) => { if (el.textContent !== text) el.textContent = text; });
+  const width = (key, p) => document.querySelectorAll(`[data-b="${key}"]`).forEach((el) => { el.style.width = `${clamp(p) * 100}%`; el.classList.toggle('hot', p >= 0.9); });
+  set('now', clock(new Date()));
+  if (S.rec) set('recft', fmt(Date.now() - S.rec.at));
+  gameBar();
+  if (!S.textDone) set('textstats', textStats());
+  if (S.audio) set('vol', String(S.audio.volume));
+  if (cur && cur.kind === 'timer') {
+    const t = cur.t;
+    set('left', fmt(leftOf(t)));
+    set('until', t.end ? `until ${clock(new Date(t.end))}` : 'paused');
+    width('tbar', progressOf(cur));
+  } else if (cur && cur.kind === 'media' && S.media && S.media.duration_ms) {
+    const m = S.media;
+    set('mpos', fmt(m.position_ms)); set('mleft', '−' + fmt(m.duration_ms - m.position_ms));
+    width('mbar', progressOf(cur));
+  }
+  const s = S.stats;
+  if (s && S.mode === 'open') {
+    set('cpu', s.cpu + '%'); width('cpubar', s.cpu / 100);
+    set('ram', s.ram + '%'); width('rambar', s.ram / 100);
+    set('ramgb', `${s.ram_used_gb.toFixed(1)} of ${Math.round(s.ram_total_gb)} GB`);
+    if (s.gpu) {
+      set('gpu', s.gpu.load + '%'); width('gpubar', s.gpu.load / 100);
+      set('gpuinfo', `${s.gpu.temp}° · memory ${s.gpu.vram}%`);
+    }
+    set('net', speed(s.down)); width('netbar', Math.min(1, s.down / 12.5e6));
+    set('netdown', speed(s.down)); set('netup', speed(s.up));
+    const chart = $('[data-b="chart"]');
+    if (chart) chart.innerHTML = spark(S.cpuHist, 'var(--system)') + (s.gpu ? spark(S.gpuHist, 'var(--media-base)') : '');
+  }
+  const p = S.toast || S.kind === 'mini' ? 0 : clamp(progressOf(cur));
+  ring.style.strokeDasharray = `${p * 100} 100`;
+  ring.style.opacity = p > 0.012 ? 1 : 0;
+  const b = $('[data-b="bring"]');
+  if (b) b.style.strokeDasharray = `${clamp(progressOf(S.side)) * 100} 100`;
+}
+
+/* ---------- размеры и область нажатий ---------- */
+let rectTimer, lastArea = 0;
+function layout(list = stack()) {
+  let w, h, rect;
+  const hasBubble = S.mode === 'compact' && !!S.side && !S.toast;
+  const hasBuddy = S.mode === 'compact';
+  if (S.mode === 'open') {
+    w = CARD_W; h = card.offsetHeight;
+    island.style.width = w + 'px'; island.style.height = h + 'px';
+    rect = [(WIN_W - w) / 2, 0, w, TOP + h];
+  } else if (S.mode === 'hidden') {
+    island.style.width = ''; island.style.height = '';
+    rect = S.game ? [0, 0, 0, 0] : [(WIN_W - 120) / 2, 0, 120, 16];      // в игре клики проходят насквозь
+  } else {
+    w = S.kind === 'idle' && S.weather ? WIDTH.idleWeather : WIDTH[S.kind] || WIDTH.idle;
+    island.style.width = w + 'px'; island.style.height = '';
+    // Слева — значок Claude, справа — кружок задачи; вся группа остаётся по центру.
+    // Зазор 11 px: при меньшем «жидкий» фильтр склеивает соседей и в покое.
+    const shift = 23.5 - (hasBubble ? 23.5 : 0);
+    island.style.marginLeft = shift + 'px';
+    // Кружки «вытекают» из краёв капсулы: скрытый сидит внутри её края, видимый — рядом.
+    bubble.style.transform = `translateX(${hasBubble ? w / 2 + 11 + shift : w / 2 - 34 + shift}px)`;
+    buddy.style.transform = `translateX(${shift - w / 2 - 47}px)`;
+    rect = [(WIN_W - w) / 2 + shift - 53, 0, w + 59 + (hasBubble ? 47 : 0), TOP + 36 + 6];
+  }
+  if (S.mode !== 'compact') {
+    island.style.marginLeft = '';
+    // Карточка и полоска втягивают кружки в себя.
+    bubble.style.transform = 'translateX(-18px)'; buddy.style.transform = 'translateX(-18px)';
+  }
+  document.documentElement.classList.toggle('game', S.game && S.mode === 'hidden');
+  $('#g-buddy').classList.toggle('lit', S.mini.id === 'claude' && S.mode === 'compact');
+  flow();
+  bubble.classList.toggle('on', hasBubble);
+  buddy.classList.toggle('on', hasBuddy);
+  // Область нажатий: растёт сразу, сжимается после анимации.
+  const area = rect[2] * rect[3];
+  clearTimeout(rectTimer);
+  const send = () => { invoke('set_hit_rect', { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }); try { parent.postMessage({ saar: 'hit', mode: S.mode, rect }, '*'); } catch {} };
+  if (area < lastArea) rectTimer = setTimeout(send, 450); else send();
+  lastArea = area;
+}
+function setMode(mode) {
+  if (mode === S.mode) return;
+  S.mode = mode;
+  if (mode !== 'compact') S.toast = null;
+  if (mode !== 'open') { S.page = null; typing(false); }
+  island.dataset.mode = mode;
+  gooMode(mode);
+  render();
+  invoke('note', { text: `mode=${mode} kind=${S.kind}` });
+}
+function go(page) {
+  S.page = page; S.cityError = '';
+  if (page === 'add' && !T) { render(); return; }
+  if (page === 'game') { S.procs = null; setTimeout(loadProcs, 0); }
+  if (page === 'control') { loadOuts(); invoke('peripherals_refresh'); loadRadios(); }
+  if (page === 'pc') loadClean();
+  if (page !== 'note') S.noteRename = null;
+  if (page === 'shelf') { S.shelfMsg = S.dropping ? null : S.shelfMsg; setTimeout(() => shelfRefresh(), 0); }
+  if (page !== 'shelf') S.shelfSel = [];
+  S.remError = false;
+  if (page === 'settings') invoke('autostart', { on: null }).then((on) => { S.auto = !!on; render(); });
+  if (page === 'add') { S.running = null; invoke('running_apps').then((apps) => { S.running = apps || []; render(); }); }
+  if (!['city', 'add', 'note', 'new', 'clip', 'text', 'home', 'ai'].includes(page)) typing(false);
+  S.clipQuery = ''; S.textDone = ''; S.confirm = null;
+  S.copied = -1;
+  render();
+  invoke('note', { text: `page=${page}` });
+}
+
+/* ---------- ввод с клавиатуры ---------- */
+// Обычно окно островка не забирает фокус у программы, в которой работаешь.
+// Пока курсор стоит в поле ввода — забирает, потом отдаёт обратно.
+let typingOn = false;
+function typing(on) {
+  if (on === typingOn) return;
+  typingOn = on;
+  invoke('typing', { on });
+  if (!on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('input, textarea')) typing(true);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'ask') calcShow();
+  if (e.target.id === 'aiq') { S.aiq = e.target.value; store.set('aiq', S.aiq); }
+  if (e.target.id === 'note') { const n = curNote(); n.text = e.target.value; saveNotes(); }
+  if (e.target.id === 'clipq') { S.clipQuery = e.target.value; render(); }
+  if (e.target.id === 'text') { S.text = e.target.value; store.set('text', S.text); S.textDone = ''; update(); }
+  if (e.target.id === 'vol') { const v = Number(e.target.value); if (S.audio) S.audio.volume = v; volSetAt = Date.now(); invoke('set_volume', { percent: v }); update(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'tname') actions.start();
+  if (e.key === 'Enter' && e.target.id === 'remind') actions['rem-add']();
+  if (e.key === 'Enter' && e.target.id === 'todo') actions['todo-add']();
+  if (e.key === 'Enter' && e.target.id === 'ntitle') e.target.blur();
+  if (e.key === 'Enter' && e.target.id === 'city') actions['city-save']();
+  if (e.key === 'Enter' && e.target.id === 'ask') { if (!e.ctrlKey && calcCopy()) return; ask(e.ctrlKey ? 'ai' : 'google'); }
+  if (e.key === 'Enter' && e.target.id === 'url') actions['pin-url']();
+  if (e.key === 'Escape') { typing(false); setMode('compact'); }
+});
+
+// Название вкладки заметки: ушёл из поля — сохранилось.
+document.addEventListener('focusout', (e) => {
+  if (e.target.id !== 'ntitle') return;
+  const n = S.notes.find((x) => x.id === S.noteRename);
+  if (n) { const t = e.target.value.trim(); n.title = t && t !== noteTitle({ ...n, title: '' }) ? t.slice(0, 24) : ''; saveNotes(); }
+  S.noteRename = null; render();
+});
+
+// Картинка не загрузилась (нет сети, у сайта нет значка) — показать нейтральный значок.
+document.addEventListener('error', (e) => {
+  const el = e.target;
+  if (el && el.tagName === 'IMG' && !el.dataset.failed) { el.dataset.failed = '1'; el.outerHTML = `<span class="mono">${icon('globe', 16)}</span>`; }
+}, true);
+
+/* ---------- действия ---------- */
+function cycle(step) {
+  const list = stack();
+  if (list.length < 2) return;
+  const i = Math.max(0, list.findIndex((a) => a.id === (topOf(list) || {}).id));
+  S.current = list[(i + step + list.length) % list.length].id; S.page = null;
+  render();
+}
+function openMini(app) {
+  try { parent.postMessage({ saar: 'mini', id: app.id, name: app.name, url: app.url }, '*'); } catch {}
+  if (!T) S.mini = S.mini.id === app.id ? { id: null, title: null, full: false } : { id: app.id, title: app.name, full: false };   // просмотр в браузере
+  invoke('mini_toggle', { id: app.id, url: app.url, title: app.name });
+  if (S.mode === 'open') setMode('compact');
+  render();
+}
+function saveDock() { store.set('dock', S.dock); }
+function togglePin(item) {
+  const key = item.path || item.id;
+  const i = S.dock.findIndex((d) => (d.path || d.id) === key);
+  if (i >= 0) S.dock.splice(i, 1); else if (S.dock.length < 13) S.dock.push(item);
+  saveDock(); render();
+}
+const actions = {
+  'rec-start': () => {
+    if (S.rec || S.recBusy) return;
+    if (!T) { S.rec = { at: Date.now(), audio: S.recAudio }; S.current = 'rec'; setMode('compact'); return; }
+    S.recBusy = true; render();
+    invoke('rec_start', { audio: S.recAudio }).then(() => setMode('compact'))
+      .catch((e) => { S.recBusy = false; S.recLast = { ok: false, error: String(e) }; render(); });
+  },
+  'rec-stop': () => {
+    if (!S.rec || S.recBusy) return;
+    if (!T) { S.recLast = { ok: true, secs: (Date.now() - S.rec.at) / 1000, size: 12.4e6, path: 'C:\\Users\\Andrii\\Videos\\Saar\\Saar 2026-12-19 18-40-02.mp4', audio: S.rec.audio }; S.rec = null; S.current = null; render(); return; }
+    S.recBusy = true; render();
+    invoke('rec_stop');
+  },
+  'rec-audio': () => { S.recAudio = !S.recAudio; store.set('recAudio', S.recAudio); render(); },
+  'rec-open': () => { if (S.recLast && S.recLast.path) { invoke('launch_app', { path: S.recLast.path }); setMode('compact'); } },
+  'rec-folder': () => { if (S.recLast && S.recLast.path) invoke('shelf_reveal', { path: S.recLast.path }); },
+  'rec-shelf': () => { if (S.recLast && S.recLast.path) { shelfAdd([S.recLast.path], 'rec'); go('shelf'); } },
+  'note-tab': (v) => {
+    if (S.noteCur === v || (!S.noteCur && S.notes[0] && S.notes[0].id === v)) {
+      S.noteRename = v; render();
+      setTimeout(() => { const el = $('#ntitle'); if (el) { typing(true); el.focus(); el.select(); } }, 30);
+      return;
+    }
+    S.noteCur = v; S.noteRename = null; S.confirm = null; saveNotes(); render();
+  },
+  'note-new': (v) => {
+    const n = { id: 'n' + Date.now().toString(36), kind: v === 'list' ? 'list' : 'text', title: '', text: '', items: [] };
+    S.notes.push(n); S.noteCur = n.id; S.confirm = null; saveNotes(); render();
+    setTimeout(() => { const el = $(n.kind === 'list' ? '#todo' : '#note'); if (el) { typing(true); el.focus(); } }, 60);
+  },
+  'note-del': () => {
+    if (S.confirm !== 'note-del') { S.confirm = 'note-del'; render(); setTimeout(() => { if (S.confirm === 'note-del') { S.confirm = null; render(); } }, 4000); return; }
+    S.confirm = null;
+    const cur = curNote(), i = S.notes.indexOf(cur);
+    S.notes.splice(i, 1);
+    if (!S.notes.length) S.notes.push({ id: 'n' + Date.now().toString(36), kind: 'text', title: '', text: '', items: [] });
+    S.noteCur = S.notes[Math.max(0, i - 1)].id; saveNotes(); render();
+  },
+  'todo-add': () => {
+    const el = $('#todo'), text = el ? el.value.trim() : '';
+    if (!text) return;
+    const n = curNote();
+    n.items.push({ id: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text: text.slice(0, 200), done: false });
+    saveNotes(); render();
+    setTimeout(() => { const f = $('#todo'); if (f) { f.value = ''; typing(true); f.focus(); } }, 20);
+  },
+  'todo-tick': (v) => { const i = curNote().items.find((x) => x.id === v); if (i) { i.done = !i.done; saveNotes(); render(); } },
+  'todo-del': (v) => { const n = curNote(); n.items = n.items.filter((x) => x.id !== v); saveNotes(); render(); },
+  'todo-clear': () => { const n = curNote(); n.items = n.items.filter((x) => !x.done); saveNotes(); render(); },
+  clean: (v) => {
+    const key = 'clean:' + v;
+    if (S.confirm !== key) { S.confirm = key; render(); setTimeout(() => { if (S.confirm === key) { S.confirm = null; render(); } }, 4000); return; }
+    S.confirm = null;
+    if (!T || isDemo) { S.cleanMsg = 'nothing is deleted in this preview'; render(); return; }
+    S.cleanMsg = 'cleaning…'; render();
+    invoke('clean', { what: v }).then((r) => {
+      S.cleanMsg = r.dry ? `check: would free ${bytes(r.freed)}`
+        : v === 'bin' ? (r.ok ? `bin is empty · freed ${bytes(r.freed)}` : 'Windows wouldn’t let me empty the bin')
+        : `freed ${bytes(r.freed)}${r.skipped ? ` · ${r.skipped} in use by apps — skipped` : ''}`;
+      loadClean();
+      setTimeout(() => { S.cleanMsg = ''; render(); }, 7000);
+    });
+  },
+  'clean-scan': () => loadClean(),
+  'cimg-copy': (v) => {
+    if (!T) { cimgSay(v, 'in the clipboard'); return; }
+    invoke('clip_image_copy', { id: v }).then((ok) => cimgSay(v, ok ? 'back in the clipboard' : 'didn’t work'));
+  },
+  'cimg-save': (v) => {
+    if (!T) { cimgSay(v, 'saved'); return; }
+    invoke('clip_image_save', { id: v }).then((path) => cimgSay(v, path ? 'saved to “Pictures”' : 'wasn’t saved'));
+  },
+  'cimg-shelf': (v) => {
+    if (!T) { cimgSay(v, 'on the shelf'); return; }
+    invoke('clip_image_save', { id: v }).then((path) => { if (!path) return cimgSay(v, 'wasn’t saved'); shelfAdd([path], 'clip-image'); cimgSay(v, 'on the shelf'); });
+  },
+  radio: (v) => {
+    const r = S.radios, key = v === 'bluetooth' ? 'bluetooth' : 'wifi';
+    if (!r || r[key] == null) return;
+    const want = !r[key];
+    r[key] = want; render();
+    if (!T || isDemo) return;
+    invoke('set_radio', { kind: key, on: want }).then((done) => {
+      if (done === false) { r[key] = !want; S.radioDenied = true; render(); return; }
+      setTimeout(loadRadios, 900); setTimeout(loadRadios, 3500);
+    });
+  },
+  'open-uri': (v) => { invoke('launch_app', { path: v }); setMode('compact'); },
+  'shelf-paste': () => {
+    if (!T || isDemo) { shelfSay('the clipboard is empty in this preview', 'info'); return; }
+    invoke('shelf_paste').then((paths) => shelfAdd(paths, 'paste'));
+  },
+  'shelf-copy': (v) => {
+    const paths = shelfPaths(v);
+    if (!paths.length) return;
+    if (!T) { shelfSay(`${files(paths.length)} in the clipboard — paste Ctrl+V`, 'copy'); return; }
+    invoke('shelf_copy', { paths }).then((ok) => shelfSay(ok ? `${files(paths.length)} in the clipboard — paste Ctrl+V` : 'clipboard is busy — try again', ok ? 'copy' : 'info'));
+  },
+  'shelf-reveal': (v) => { const f = S.shelf[+v]; if (f) invoke('shelf_reveal', { path: f.path }).then((ok) => { if (ok === false) shelfSay('file not found', 'info'); }); },
+  'shelf-open': (v) => { const f = S.shelf[+v]; if (f) { invoke('launch_app', { path: f.path }); setMode('compact'); } },
+  'shelf-remove': (v) => {
+    const f = S.shelf[+v];
+    if (!f) return;
+    S.shelf.splice(+v, 1); S.shelfSel = S.shelfSel.filter((p) => p !== f.path);
+    saveShelf(); render();
+  },
+  'shelf-item': (v) => {
+    const f = S.shelf[+v];
+    if (!f || f.missing) return;
+    S.shelfSel = S.shelfSel.includes(f.path) ? S.shelfSel.filter((p) => p !== f.path) : [...S.shelfSel, f.path];
+    render();
+  },
+  'shelf-unsel': () => { S.shelfSel = []; render(); },
+  'shelf-grab': () => shelfSay(`drag this button into a folder or chat to move them ${S.shelfSel.length ? 'selected' : 'all files'}`, 'grip'),
+  'shelf-clear': () => {
+    if (S.confirm !== 'shelf-clear') { S.confirm = 'shelf-clear'; render(); setTimeout(() => { if (S.confirm === 'shelf-clear') { S.confirm = null; render(); } }, 4000); return; }
+    S.confirm = null; S.shelf = []; S.shelfSel = []; saveShelf();
+    shelfSay('the shelf is empty — the files stay where they are', 'check');
+  },
+  open: () => setMode('open'),
+  hide: () => setMode('hidden'),
+  collapse: () => setMode('compact'),
+  'ask-google': () => ask('google'),
+  'calc-copy': () => calcCopy(),
+  'ai-open': (v) => { const ai = AIS.find((a) => a[0] === v); if (ai) aiOpen(ai, S.aiq.trim()); },
+  'ai-out': () => { S.aiOut = S.aiOut === 'browser' ? 'mini' : 'browser'; store.set('aiOut', S.aiOut); render(); },
+  'aiq-paste': () => { if (S.clips[0] != null) { S.aiq = S.clips[0]; store.set('aiq', S.aiq); const el = $('#aiq'); if (el) el.value = S.aiq; } },
+  'ask-ai': () => ask('ai'),
+  'ask-next': () => { const typed = ($('#ask') || {}).value || ''; S.ai = AIS[(AIS.indexOf(aiNow()) + 1) % AIS.length][0]; store.set('ai', S.ai); render(); const el = $('#ask'); if (el) el.value = typed; },
+  'game-toggle': () => { S.gameOn = !S.gameOn; store.set('game', S.gameOn); invoke('game_mode', { on: S.gameOn }); render(); },
+  'perf-toggle': () => { const want = !S.perf; invoke('power_plan', { high: want }).then((ok) => { if (ok || !T) { S.perf = want; S.perfFail = false; } else S.perfFail = true; render(); }); },
+  'proc-refresh': () => loadProcs(),
+  out: (v) => {
+    const o = (S.outs || []).find((x) => x.id === v);
+    if (!o || o.default) return;
+    S.outs = S.outs.map((x) => ({ ...x, default: x.id === v })); render();      // отмечаем сразу, не дожидаясь Windows
+    invoke('set_audio_output', { id: v }).then((ok) => { if (ok === false) toast('info', 'Couldn’t switch the sound', '', null); setTimeout(loadOuts, 600); });
+  },
+  'periph-refresh': () => { invoke('peripherals_refresh'); toast('mouse', 'Checking the charge', '', null); },
+  'proc-close': (v) => {
+    const key = 'close:' + v;
+    if (S.confirm !== key) { S.confirm = key; render(); setTimeout(() => { if (S.confirm === key) { S.confirm = null; render(); } }, 4000); return; }
+    S.confirm = null; invoke('close_app', { name: v }).then(() => setTimeout(loadProcs, 400));
+  },
+  'rem-add': () => {
+    const el = $('#remind'), r = el && parseReminder(el.value);
+    if (!r) { S.remError = !!(el && el.value.trim()); render(); return; }
+    S.reminders.push(r); store.set('reminders', S.reminders); S.remError = false; el.value = ''; render();
+  },
+  'rem-del': (v) => { S.reminders = S.reminders.filter((r) => r.id !== v); store.set('reminders', S.reminders); render(); },
+  snip: (v) => { setMode('compact'); invoke('snip_start', { mode: v }); if (!T) { S.snip = v === 'color' ? { kind: v, ok: true, text: '#F0A07C' } : v === 'text' || v === 'qr' ? { kind: v, ok: true, text: v === 'qr' ? 'https://github.com/LGF5411/Saar' : 'Sample of recognised text.\nA second line from the screen.' } : { kind: v, ok: true, path: 'C:\\Users\\Andrii\\Pictures\\Saar\\Saar 2026-12-18 21-50-05.png', w: 1920, h: 1080 }; S.page = 'screen'; setMode('open'); } },
+  'snip-open': () => { if (S.snip && S.snip.path) invoke('launch_app', { path: S.snip.path }); },
+  'snip-folder': () => { if (S.snip && S.snip.path) invoke('launch_app', { path: S.snip.path.replace(/[\\/][^\\/]*$/, '') }); },
+  'snip-link': () => { if (S.snip && isLink(S.snip.text)) invoke('launch_app', { path: S.snip.text.trim() }); },
+  'snip-to-text': () => { if (S.snip) { S.text = S.snip.text; store.set('text', S.text); go('text'); } },
+  'snip-translate': () => { if (S.snip) { S.text = S.snip.text; store.set('text', S.text); go('text'); translateText(); } },
+  translate: () => translateText(),
+  next: () => cycle(1),
+  page: (v) => go(v === 'home' ? (topOf() ? 'home' : null) : v),
+  tab: (v) => { S.current = v; S.page = null; typing(false); render(); },
+  minus: () => { S.newMin = Math.max(1, S.newMin - 1); render(); },
+  plus: () => { S.newMin = Math.min(180, S.newMin + 1); render(); },
+  preset: (v) => { S.newMin = Number(v); render(); },
+  start: () => { const el = $('#tname'); addTimer(S.newMin, el && el.value.trim()); typing(false); render(); },
+  pause: (v) => {
+    const t = S.timers.find((x) => x.id === v); if (!t) return;
+    if (t.end) { t.left = t.end - Date.now(); t.end = null; } else { t.end = Date.now() + t.left; t.left = null; }
+    saveTimers(); render();
+  },
+  more: (v) => {
+    const t = S.timers.find((x) => x.id === v); if (!t) return;
+    if (t.end) t.end += 60000; else t.left += 60000;
+    t.total += 60000; saveTimers(); render();
+  },
+  again: (v) => {
+    const t = S.timers.find((x) => x.id === v); if (!t) return;
+    t.done = false; t.total = 300000; t.end = Date.now() + 300000; saveTimers(); setMode('compact'); render();
+  },
+  remove: (v) => {
+    S.timers = S.timers.filter((x) => x.id !== v); saveTimers();
+    if (S.current === v) S.current = null;
+    if (!stack().length) setMode('compact');
+    render();
+  },
+  dismiss: (v) => {
+    S.notices = S.notices.filter((n) => n.id !== v);
+    if (S.current === v) S.current = null;
+    setMode('compact'); render();
+  },
+  'm-prev': () => invoke('media_control', { action: 'prev' }),
+  'm-next': () => invoke('media_control', { action: 'next' }),
+  'm-toggle': () => { if (S.media) { S.media.playing = !S.media.playing; render(); } invoke('media_control', { action: 'toggle' }); },
+  'm-open': () => { invoke('focus_app', { app: S.media ? S.media.app : '' }); setMode('compact'); },
+  claude: () => { petMood = petMood === 'wink' ? 'love' : 'wink'; petUntil = Date.now() + 2400; showMood(); openMini(CLAUDE); },
+  'mini-full': () => { if (!T) S.mini.full = !S.mini.full; invoke('mini_full'); render(); },
+  'mini-close': () => { if (!T) S.mini = { id: null, title: null, full: false }; invoke('mini_close'); render(); },
+  dock: (v) => {
+    const d = S.dock[Number(v)]; if (!d) return;
+    if (d.type === 'web') return openMini(d);
+    invoke('launch_app', { path: d.path }); setMode('compact');
+  },
+  clip: (v) => {
+    const text = S.clips[Number(v)]; if (text == null) return;
+    ownCopy = text; invoke('copy_text', { text }).then((ok) => invoke('note', { text: `copied ok=${ok} len=${text.length}` }));
+    S.copied = Number(v); render();
+  },
+  auto: () => { const want = !S.auto; S.auto = want; render(); invoke('autostart', { on: want }).then((on) => { if (T) { S.auto = !!on; render(); } }); },
+  quit: () => invoke('quit'),
+  'text-op': (v) => {
+    const op = TEXT_OPS[Number(v)]; if (!op) return;
+    try { S.text = op[1](S.text); S.textDone = `${op[0]} — done`; } catch { S.textDone = `${op[0]}: the text doesn’t fit`; }
+    store.set('text', S.text); const el = $('#text'); if (el) el.value = S.text; render();
+  },
+  'text-paste': () => { if (S.clips[0] != null) { S.text = S.clips[0]; store.set('text', S.text); const el = $('#text'); if (el) el.value = S.text; S.textDone = 'Pasted from the clipboard'; render(); } },
+  'text-copy': () => { if (!S.text) return; ownCopy = S.text; invoke('copy_text', { text: S.text }); S.textDone = 'Copied to the clipboard'; render(); },
+  power: (v) => {
+    if (v !== 'lock' && S.confirm !== v) { S.confirm = v; render(); setTimeout(() => { if (S.confirm === v) { S.confirm = null; render(); } }, 4000); return; }
+    S.confirm = null; invoke('power_action', { action: v }); setMode('compact');
+  },
+  'clip-clear': () => { S.clips = []; S.copied = -1; S.clipImgs = []; S.clipLast = 'text'; invoke('clip_images_clear'); render(); },
+  'mic-toggle': () => { invoke('mic_toggle').then((muted) => { if (muted != null) { S.mic = { ...S.mic, muted }; render(); } }); },
+  'pin-app': (v) => { const a = S.running && S.running[Number(v)]; if (a) togglePin({ type: 'app', path: a.path, name: a.name, icon: a.icon }); },
+  'pin-web': (v) => { const w = WEB_PRESETS[Number(v)]; if (w) togglePin({ type: 'web', ...w }); },
+  unpin: (v) => { S.dock = S.dock.filter((d) => d.id !== v); saveDock(); render(); },
+  'pin-url': () => {
+    const el = $('#url'); let url = (el && el.value || '').trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    try {
+      const host = new URL(url).hostname.replace(/^www\./, '');
+      if (!host.includes('.')) return;
+      const name = host.split('.')[0];
+      togglePin({ type: 'web', id: 'w-' + host.replace(/[^a-z0-9]/gi, '-'), url, name: name.charAt(0).toUpperCase() + name.slice(1) });
+      el.value = '';
+    } catch {}
+  },
+  'city-save': async () => {
+    const el = $('#city'); const name = (el && el.value || '').trim();
+    if (!name) return;
+    try {
+      const hit = await findCity(name);
+      if (!hit) { S.cityError = `Not found «${name}» — try another way`; return render(); }
+      S.city = hit; store.set('city', hit); S.weather = null; typing(false); S.page = 'weather'; render(); loadWeather();
+    } catch { S.cityError = 'No connection to the weather service'; render(); }
+  },
+};
+
+document.addEventListener('click', (e) => {
+  if (S.mode === 'hidden') { if (e.target.closest('#island')) setMode('compact'); return; }
+  const el = e.target.closest('[data-a]');
+  if (Date.now() - shelfDragEnd < 600) return;      // кнопку отпустили в конце перетаскивания — это не нажатие
+  // После нажатия карточка может стать ниже и «уйти» из-под курсора — не сворачиваем сразу.
+  graceUntil = Date.now() + 4000;
+  if (el && actions[el.dataset.a]) actions[el.dataset.a](el.dataset.v);
+});
+
+// Колесо: вверх — свернуть и спрятать, вниз — показать и раскрыть, вбок — листать стопку.
+let wheelAt = 0;
+document.addEventListener('wheel', (e) => {
+  const area = e.target.closest && e.target.closest('.scroll');
+  if (area && area.scrollHeight > area.clientHeight + 1) return;      // внутри списка колесо прокручивает список
+  e.preventDefault();
+  if (Date.now() - wheelAt < 320) return;
+  const dx = e.deltaX, dy = e.deltaY;
+  if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) { wheelAt = Date.now(); return cycle(dx > 0 ? 1 : -1); }
+  if (Math.abs(dy) < 4) return;
+  wheelAt = Date.now();
+  if (dy < 0) setMode(S.mode === 'open' ? 'compact' : 'hidden');
+  else setMode(S.mode === 'hidden' ? 'compact' : 'open');
+}, { passive: false });
+
+// Ушёл с карточки — она сама сворачивается (кроме сработавшего таймера и набора текста).
+let leaveTimer, graceUntil = 0;
+island.addEventListener('mouseleave', () => {
+  clearTimeout(leaveTimer);
+  if (S.mode !== 'open') return;
+  leaveTimer = setTimeout(() => {
+    const cur = topOf();
+    const busy = typingOn || (pageOf(cur) === 'act' && cur && cur.kind === 'alarm');
+    if (S.mode === 'open' && !busy) setMode('compact');
+  }, Math.max(900, graceUntil - Date.now()));
+});
+island.addEventListener('mouseenter', () => clearTimeout(leaveTimer));
+
+/* ---------- события системы ---------- */
+listen('media', (e) => {
+  if (isDemo) return;        // в примере музыка ненастоящая
+  // Сразу после перемотки плеер ещё секунду сообщает старое место — верим своему.
+  if (e.payload && S.media && Date.now() < seekHold && e.payload.title === S.media.title) e.payload.position_ms = S.media.position_ms;
+  S.media = e.payload || null;
+  loadLyrics();
+  if (!S.media) { S.art = null; tintFromArt(null); if (S.current === 'media') S.current = null; }
+  render();
+});
+listen('media-art', (e) => { if (isDemo) return; S.art = e.payload || null; tintFromArt(S.art); render(); });
+listen('audio', (e) => {
+  const { value, initial } = e.payload, prev = S.audio;
+  S.audio = value;
+  if (initial || !value || !prev) return;
+  if (Date.now() - volSetAt < 1500 && value.device === prev.device) return render();     // это мы сами двигаем ползунок
+  if (value.device !== prev.device) { toast(outIcon(value.device || ''), outName(value.device)[0] || 'New sound device', 'sound plays here', null); if (S.page === 'control') loadOuts(); }
+  else if (value.muted) toast('mute', 'Sound is off', '0%', 0);
+  else toast('volume', 'Volume', value.volume + '%', value.volume / 100);
+});
+listen('power', (e) => {
+  const { value, initial } = e.payload, prev = S.power;
+  S.power = value;
+  if (initial || !value || !prev || !value.has_battery || value.plugged === prev.plugged) return;
+  toast(value.plugged ? 'bolt' : 'battery', value.plugged ? 'Charger connected' : 'On battery', value.percent + '%', value.percent / 100);
+});
+let ownCopy = null, volSetAt = 0;
+listen('clip', (e) => {
+  const text = e.payload; if (!text) return;
+  if (text === ownCopy) { ownCopy = null; return; }      // это мы сами вернули текст из истории
+  S.clips = [text, ...S.clips.filter((t) => t !== text)].slice(0, 12); S.copied = -1; S.clipLast = 'text';
+  render();
+});
+listen('mic', (e) => {
+  const was = S.mic.app;
+  S.mic = { app: e.payload.app || null, muted: e.payload.muted };
+  if (!e.payload.initial && S.mic.app && S.mic.app !== was) toast('mic', 'Microphone is on', S.mic.app, null);
+  render();
+});
+listen('stats', (e) => { S.stats = e.payload; watchStats(S.stats); render(); });
+listen('mini', (e) => { S.mini = e.payload || { id: null, title: null, full: false }; render(); });
+listen('toggle-hide', () => setMode(S.mode === 'hidden' ? 'compact' : 'hidden'));
+listen('show', () => { if (S.mode === 'hidden') setMode('compact'); });
+
+/* ---------- запуск ---------- */
+// Проверочный запуск: записать, где на экране какие кнопки, чтобы сценарий проверки мог по ним нажимать.
+let selftest = false, mapTimer;
+function writeMap() {
+  const map = {};
+  document.querySelectorAll('[data-a], input, textarea').forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || getComputedStyle(el).pointerEvents === 'none' || el.closest('#compact, #card') && getComputedStyle(el.closest('#compact, #card')).pointerEvents === 'none') return;
+    const key = el.id && /^(INPUT|TEXTAREA)$/.test(el.tagName) ? '#' + el.id : el.dataset.a + (el.dataset.v ? ':' + el.dataset.v : '');
+    if (!(key in map)) map[key] = [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+  });
+  invoke('note', { text: 'map ' + JSON.stringify(map) });
+}
+let isDemo = false;
+function demo() {
+  // Пример данных: просмотр в браузере и проверочный запуск. Ничего не сохраняет.
+  isDemo = true; persist = false; S.timers = [];
+  S.media = { title: 'Midnight City', artist: 'M83', app: 'Spotify.exe', playing: true, position_ms: 84000, duration_ms: 243000 };
+  // portfolio: music first, timers are added by the visitor
+  S.periph = { receivers: 1, note: '', devices: [{ name: 'PRO X SUPERLIGHT 2', kind: 'mouse', percent: 73, charging: false, full: false, level: 'good' }] };
+  // В примере — выдуманные строки, только чтобы показать, как выглядит блок текста.
+  S.lyrics = { state: 'ok', lines: ['First sample line', 'Lyrics run here in time with the music', 'The current line is always large and bright', 'The next one waits its turn', 'Sung lines drift up and fade', 'So you see the words without opening the player'].flatMap((text, i) => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => ({ t: (k * 6 + i) * 4000, text }))).sort((a, b) => a.t - b.t) };
+  setInterval(() => { if (S.media && S.media.playing) S.media.position_ms = Math.min(S.media.duration_ms, S.media.position_ms + 500); }, 500);
+  if (!T) {
+    S.dock = [{ type: 'web', ...WEB_PRESETS[0] }, { type: 'web', ...WEB_PRESETS[1] }, { type: 'app', path: 'figma.exe', name: 'Figma' }];
+    S.clips = ['https://github.com/LGF5411/saar', 'Hi! This is the second line of the clipboard history — long text is cut so the list stays tidy.', '#ffb340'];
+    S.mic = { app: 'Lobby', muted: false };
+    S.shelf = [
+      { path: 'C:\\Users\\Andrii\\Pictures\\saar-island-v3.png', name: 'saar-island-v3.png', size: 1843200 },
+      { path: 'C:\\Users\\Andrii\\Videos\\Lobby-Battle-v5.mp4', name: 'Lobby-Battle-v5.mp4', size: 48234496 },
+      { path: 'C:\\Users\\Andrii\\Documents\\CV Andrii 2026.pdf', name: 'CV Andrii 2026.pdf', size: 312000 },
+      { path: 'C:\\Users\\Andrii\\Downloads\\Kontora.zip', name: 'Kontora.zip', size: 5400000 },
+      { path: 'C:\\Users\\Andrii\\Desktop\\Saar', name: 'Saar', size: 0, dir: true },
+      { path: 'C:\\Users\\Andrii\\Music\\demo-beat.wav', name: 'demo-beat.wav', size: 9100000 },
+      { path: 'C:\\Users\\Andrii\\Downloads\\old-draft.fig', name: 'old-draft.fig', size: 0, missing: true },
+    ];
+    S.running = [{ name: 'Figma', path: 'figma.exe' }, { name: 'Chrome', path: 'chrome.exe' }, { name: 'Code', path: 'code.exe' }];
+    setInterval(() => {
+      const wave = (base, k) => Math.round(base + 18 * Math.sin(Date.now() / k) + 6 * Math.random());
+      S.stats = { cpu: wave(34, 4000), ram: 61, ram_used_gb: 9.8, ram_total_gb: 16, gpu: { name: 'RTX 4050 Laptop GPU', load: wave(22, 2600), temp: 54, vram: 31 }, down: 2.4e6, up: 1.2e5 };
+      watchStats(S.stats); render();
+    }, 2000);
+  }
+}
+
+showMood();
+setInterval(() => {
+  tickTimers();
+  tickReminders();
+  showMood();
+  if (S.toast && Date.now() > S.toast.until) S.toast = null;
+  if (S.mode === 'open' && S.page === 'control' && Date.now() - S.radiosAt > 6000) loadRadios();
+  render();
+}, 500);
+setInterval(loadWeather, 15 * 60e3);
+
+(async () => {
+  let boot = null;
+  try { boot = await invoke('boot'); } catch {}
+  if (!T) document.documentElement.classList.add('demo');
+  selftest = !!(boot && boot.selftest); S.version = (boot && boot.version) || '';
+  if (!T || (boot && boot.demo)) demo();
+  gooMode(S.mode);
+  render();
+  layout();
+  flow(2500);
+  invoke('ready');
+  invoke('mini_state');
+  invoke('peripherals_refresh');
+  if (S.shelf.length) shelfRefresh();
+  invoke('game_mode', { on: S.gameOn });
+  invoke('note', { text: `started kind=${S.kind} stack=${stack().length}` });
+  loadRates();
+  if (selftest) invoke('note', { text: 'calc probe ' + JSON.stringify([calcTry('15% от 2400'), calcTry('1200 + 20%'), calcTry('2*(3+4)'), calcTry('saar island')]) });
+  if (selftest && T) translate('Good morning. How are you?').then((r) => invoke('note', { text: `translate probe ok to=${r[1]} len=${r[0].length}` })).catch((e) => invoke('note', { text: 'translate probe error ' + e }));
+  if (selftest && T) findLyrics('Yesterday', 'The Beatles', 0).then((l) => invoke('note', { text: `lyrics probe ok lines=${l ? l.length : 0}` })).catch((e) => invoke('note', { text: 'lyrics probe error ' + e }));
+  loadWeather();
+})();

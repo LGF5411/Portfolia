@@ -1,0 +1,10 @@
+{
+  "appName": "Lobby",
+  "deepLinkScheme": "lobby",
+  "maxParticipants": 10,
+  "livekitUrl": "",
+  "livekitSandbox": false,
+  "turnstileSiteKey": "",
+  "supabaseUrl": "",
+  "supabaseKey": ""
+}

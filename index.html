@@ -1,45 +1,71 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Andrii Shnayder — Product Designer in Tallinn</title>
-<meta name="description" content="Seven design projects by Andrii Shnayder, from a working voice app to shopping tools and independent redesigns. Based in Tallinn, Estonia.">
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
-<link rel="preload" href="assets/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="portfolio.css"><script defer src="portfolio.js"></script><script defer src="work.js"></script></head>
-<body id="top">
-<a class="skip" href="#work">Skip to work</a>
-<header><a class="brand" href="#top"><img alt="" src="mark.svg" width="38" height="38">Andrii Shnayder</a>
-<nav><a href="#work">Work</a><a href="#about">About</a><a href="Andrii-Shnayder-CV.pdf" target="_blank">CV ↗</a></nav>
-<a class="smallcv" href="Andrii-Shnayder-CV.pdf">CV ↗</a><a href="#contact" class="pill">Get in touch <span>↗</span></a></header>
-<main>
-<section class="lead">
-<div><div class="available"><i></i>Open to junior roles & internships</div>
-<h1>Product designer<span>.</span></h1></div>
-<p>Based in Tallinn, Estonia. I design and build working prototypes for communication and commerce.</p>
-</section>
-<section id="work" aria-label="Selected case studies">
-<div class="stage">
-<div class="pitch"><div class="over">01 &nbsp; / &nbsp; Personal product</div><h2>Lobby</h2>
-<p>Playing music together without losing the conversation.</p>
-<a class="pill" href="lobby.html">Read case study <span>↗</span></a>
+<html lang="en" data-phase="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Andrii Shnayder — Product designer in Tallinn</title>
+<meta name="claude:search" content="A portfolio built as a small desktop operating system with a pixel-art meadow wallpaper whose sky follows the sun. Visitors open project folders, try a voice chat app, a browser and an island widget at the top of the screen in windows, and take a short guided tour. Works as a phone home screen on small screens.">
+<meta name="description" content="Portfolio of Andrii Shnayder, product designer in Tallinn. A desktop where you can try Lobby, Solby and Saar — apps I designed and built — and read the case studies behind them.">
+<meta name="theme-color" content="#f1d6c3">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Andrii Shnayder — Product designer in Tallinn">
+<meta property="og:description" content="A portfolio you can click around: my voice app, my browser and my island for Windows, running for real.">
+<meta property="og:image" content="media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="os/fonts/onest-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="os/os.css">
+</head>
+<body>
+<script src="apps/solby/icons.js"></script>
+
+<div id="wall" aria-hidden="true">
+  <div class="w-img w-day"></div>
+  <div class="w-img w-night"></div>
+  <div class="w-tint t-day"></div>
+  <div class="w-tint t-dusk"></div>
+  <div class="w-stars"></div>
+  <div class="w-flies"></div>
+  <div class="w-shade"></div>
 </div>
-<a href="lobby.html" class="devices" aria-label="Open the Lobby product case"><img class="desktop" src="assets/en-pc-2.webp" alt="Lobby voice chat at night"><img class="mobile" src="assets/en-phone-6.webp" alt="Lobby mobile call"></a>
-<button id="light" aria-pressed="false" aria-label="Day mode"><span>☀ Day</span><span>☾ Night</span></button>
-</div>
-<div class="duo">
-<a href="bolt.html" class="feature"><div class="poster mint"><img src="assets/work/bolt/v3-home.webp" alt="Bolt homepage redesign"></div><div class="over">02 &nbsp; / &nbsp; Independent UX audit</div><h2>Bolt ↗</h2><p>Giving riders a fare estimate before asking them to install the app.</p></a>
-<a href="pc.html" class="feature"><div class="poster lilac"><img src="assets/work/manguarvutid/picker.jpg" alt="Gaming computer recommendation"></div><div class="over">03 &nbsp; / &nbsp; Independent e-commerce concept</div><h2>Mänguarvutid.ee ↗</h2><p>Helping first-time buyers choose a PC by the games they play.</p></a>
-</div></section>
-<section id="more"><div class="heading"><h2>More projects<sup>04</sup></h2>
-<div class="views" role="group" aria-label="Project layout"><button aria-label="Grid view" aria-pressed="false">⊞</button><button aria-label="List view" aria-pressed="true">☰</button></div></div>
-<div id="projects" class="list"></div></section>
-<section id="about"><h2>About me</h2><div><h3>I test my ideas with working software.</h3>
-<p>My friends and I wanted to hear the same music during game nights. I started designing Lobby so we could try different ways of sharing a queue, joining calls and getting a few seconds of quiet.</p>
-<p>I work in Figma, prototype in HTML, CSS and JavaScript, and build Shopify themes. I use Claude for coding support. I make the decisions about the flows, interface and scope.</p>
-<p>I’m looking for a junior product design role or internship in Tallinn or on a remote team. I work in English, Estonian, Ukrainian and Russian.</p>
-<a class="pill" href="Andrii-Shnayder-CV.pdf" download>Download CV ↓</a></div></section>
-</main><footer id="contact"><div><div class="available"><i></i> Available for work</div><h2>Let’s talk<span>.</span></h2>
-<div class="links"><a href="mailto:andruve09s@gmail.com">andruve09s@gmail.com</a><button id="copy">Copy email</button><a href="https://www.linkedin.com/in/andrii-shnayder-a15bb8440/">LinkedIn ↗</a></div>
-<div class="bottom">© Andrii Shnayder <a href="#top">Back to top ↑</a></div></div></footer>
-<dialog aria-labelledby="caseTitle"><div class="tools"><button id="close">← All work</button><button id="next">Next project →</button></div><article></article></dialog>
-</body></html>
+
+<header id="top">
+  <button class="me" id="me-btn" aria-label="About Andrii Shnayder"><img src="favicon.svg" alt=""><b>Andrii Shnayder</b><span>Product designer</span></button>
+  <nav class="nav" aria-label="Portfolio">
+    <button class="tb" id="nav-work" title="Work" aria-label="Work"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-folder"></use></svg>Work</button>
+    <button class="tb" id="nav-about" title="About me" aria-label="About me"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-user"></use></svg>About</button>
+    <button class="tb" id="nav-contact" title="Copy my email" aria-label="Contact: copy my email"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-mail"></use></svg>Contact</button>
+  </nav>
+  <span class="grow"></span>
+  <span class="open"><span class="dot"></span>Open to work</span>
+  <button class="tb" id="sky-btn"></button>
+  <span class="tb clock" id="clock"></span>
+</header>
+
+<main id="desk">
+  <section id="hello" aria-label="Introduction"></section>
+  <div id="folders" role="list" aria-label="Projects"></div>
+</main>
+
+<div id="wins"></div>
+<nav id="dock" aria-label="Apps"></nav>
+<div id="tour" role="dialog" aria-label="Tour" hidden></div>
+<div id="note" role="status" aria-live="polite"></div>
+<div id="phone"></div>
+
+<noscript>
+  <div style="position:relative;z-index:9;max-width:640px;margin:80px auto;padding:24px;background:#fff;border-radius:14px;font:16px/1.6 system-ui,sans-serif;color:#13253A">
+    <h1>Andrii Shnayder — product designer in Tallinn</h1>
+    <p>This portfolio is a small desktop that needs JavaScript. The case studies work without it:</p>
+    <ul><li><a href="lobby.html">Lobby — how can we hear the same song and still talk?</a></li><li><a href="bolt.html">Bolt — what will my airport ride cost?</a></li><li><a href="pc.html">Mänguarvutid.ee — which PC will run my game?</a></li><li><a href="classic.html">The simple version of this portfolio</a></li></ul>
+    <p><a href="mailto:andruve09s@gmail.com">andruve09s@gmail.com</a> · <a href="https://www.linkedin.com/in/andrii-shnayder-a15bb8440/">LinkedIn</a> · <a href="Andrii-Shnayder-CV.pdf">CV</a></p>
+  </div>
+</noscript>
+
+<script src="apps/solby/theme.js"></script>
+<script src="os/sky.js"></script>
+<script src="os/content.js"></script>
+<script src="os/solby-host.js"></script>
+<script src="os/os.js"></script>
+</body>
+</html>
