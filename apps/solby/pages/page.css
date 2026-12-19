@@ -1,0 +1,69 @@
+/* Solby's own pages (new tab, blocked, error). Colours follow the sky (theme.js sets the variables). */
+:root{--ink:#2A1D38;--sub:#5E4769;--acc:#EE5F55;--pgbg:#FFFFFF;--pgink:#2A1D38;--pgsub:#5E4769;--pgline:rgba(42,29,56,.10);--pghover:rgba(42,29,56,.06);--palbg:#FFFFFF;--sunc:rgba(255,186,152,.8);--hero:linear-gradient(180deg,#FFD8C8 0%,#FDD0DF 56%,#F2DDF2 100%);--disc:#FFF6EE}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font-family:'Onest','Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased;background:var(--pgbg);color:var(--pgink)}
+button{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+button:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:12px}
+.ic{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@keyframes tw{0%,100%{opacity:.3}50%{opacity:.9}}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes din{from{opacity:0;transform:translateY(42%);filter:blur(5px)}to{opacity:1;transform:none;filter:none}}
+@keyframes dout{from{opacity:1;transform:none;filter:none}to{opacity:0;transform:translateY(-42%);filter:blur(5px)}}
+
+/* the sky: time, date, place, sun; its lower edge is the horizon */
+.sky{position:relative;height:clamp(280px,46vh,460px);overflow:hidden;background:var(--hero);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 24px 18px}
+.sky::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1px;background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--ink) 30%,transparent) 14%,color-mix(in srgb,var(--ink) 30%,transparent) 86%,transparent 100%)}
+.sky .stars{position:absolute;inset:0;display:none;background-size:173px 97px,241px 113px,317px 131px;animation:tw 7s ease-in-out infinite;background-image:radial-gradient(1.2px 1.2px at 23px 17px,#FFFFFF 50%,rgba(255,255,255,0) 60%),radial-gradient(1.4px 1.4px at 151px 71px,#FFF1D6 50%,rgba(255,241,214,0) 60%),radial-gradient(1px 1px at 97px 44px,#FFFFFF 50%,rgba(255,255,255,0) 60%)}
+[data-phase=night] .sky .stars{display:block}
+.sky .glow{position:absolute;width:620px;height:620px;margin:-310px 0 0 -310px;border-radius:50%;background:radial-gradient(closest-side,var(--sunc),rgba(255,255,255,0));pointer-events:none;transition:left 1.2s ease,top 1.2s ease}
+.sky .sun{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:var(--disc);box-shadow:0 0 0 8px rgba(255,255,255,.2),0 0 50px 16px var(--sunc);animation:pulse 6s ease-in-out infinite;pointer-events:none;transition:left 1.2s ease,top 1.2s ease}
+.sky .sun.moon{width:20px;height:20px;margin:-10px 0 0 -10px;background:#ECEAFB;box-shadow:0 0 0 6px rgba(255,255,255,.05),0 0 34px 10px rgba(190,190,255,.22);animation:none}
+.sky .glow.moon{opacity:.25}
+.clock{position:relative;display:flex;align-items:center;font-size:clamp(92px,min(12.5vw,19vh),172px);font-weight:600;line-height:1;letter-spacing:-.035em;font-variant-numeric:tabular-nums;animation:rise .7s cubic-bezier(.2,.8,.2,1) both}
+.clock .cell{display:inline-grid;align-items:center}
+.clock .cell>span{grid-area:1/1;text-align:center}
+.clock .cell>.in{animation:din .6s cubic-bezier(.2,.8,.2,1) both}
+.clock .cell>.out{animation:dout .6s cubic-bezier(.2,.8,.2,1) both}
+.clock .colon{padding:0 .02em .08em;opacity:.85}
+[data-phase=night] .clock{text-shadow:0 0 40px rgba(200,200,255,.25)}
+.meta{position:relative;margin-top:18px;display:flex;flex-wrap:wrap;justify-content:center;gap:10px 30px;font-size:16px;color:var(--sub);font-variant-numeric:tabular-nums;animation:rise .7s .08s cubic-bezier(.2,.8,.2,1) both}
+.meta>span{display:flex;align-items:center;gap:9px;white-space:nowrap}
+
+/* below the horizon: search, your sites, what rested */
+.ground{max-width:760px;margin:0 auto;padding:34px 24px 40px;display:flex;flex-direction:column;align-items:center}
+.search{width:min(680px,100%);height:60px;display:flex;align-items:center;gap:14px;padding:0 22px;border-radius:16px;background:var(--palbg);color:var(--pgsub);font-size:17px;cursor:text;box-shadow:0 0 0 1px var(--pgline),0 22px 46px -28px rgba(40,20,80,.55);transition:box-shadow .2s ease,transform .2s ease;animation:rise .7s .14s cubic-bezier(.2,.8,.2,1) both}
+.search:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--pgink) 22%,transparent),0 26px 50px -28px rgba(40,20,80,.6)}
+.search .ic{color:var(--pgink);opacity:.75}
+.tiles{margin-top:34px;width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,128px));justify-content:center;gap:10px 12px}
+@media (max-width:720px){.tiles{grid-template-columns:repeat(4,minmax(0,128px))}}
+@media (max-width:560px){.tiles{grid-template-columns:repeat(3,minmax(0,128px))}}
+.tile{position:relative;animation:rise .6s cubic-bezier(.2,.8,.2,1) both}
+.tile .open{width:100%;height:118px;padding:12px 8px 10px;border-radius:16px;display:flex;flex-direction:column;align-items:center;gap:12px;transition:background-color .18s ease}
+.tile .open:hover{background:var(--pghover)}
+.tile .circ{width:62px;height:62px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--palbg);box-shadow:0 0 0 1px var(--pgline),0 10px 22px -16px rgba(40,20,80,.45);overflow:hidden}
+.tile .circ img{width:30px;height:30px;border-radius:6px}
+.tile .circ .letter{width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:600}
+.tile .name{max-width:100%;font-size:14px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--pgink)}
+.tile .rm{position:absolute;top:6px;right:8px;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--pgsub);opacity:0;transition:opacity .15s ease,background-color .15s ease}
+.tile:hover .rm,.tile:focus-within .rm{opacity:1}
+.tile .rm:hover{background:var(--pghover);color:var(--pgink)}
+.empty,.rested{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--pgsub)}
+.empty{margin:40px 0 0}
+.rested{margin:30px 0 0}
+.rested button{font-weight:600;color:var(--pgink);padding:6px 10px;border-radius:10px}
+.rested button:hover{background:var(--pghover)}
+[hidden]{display:none!important}
+/* short windows (laptops): a smaller sky and one row of sites, so nothing needs scrolling */
+@media (max-height:760px){.sky{height:max(240px,40vh)}.clock{font-size:clamp(80px,min(12.5vw,16vh),140px)}.ground{padding-top:26px}.tiles{margin-top:24px}.tile:nth-child(n+6){display:none}}
+
+body.paper{min-height:100vh;display:flex;align-items:flex-end;justify-content:center;padding:0 24px 40px;background:#FFFFFF;color:#5F5A6E}
+body.paper .line{display:flex;align-items:center;gap:8px;font-size:13px}
+body.oops{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#FFFFFF;color:#2A1D38}
+.oops .box{max-width:520px}
+.oops h1{margin:14px 0 0;font-size:24px;font-weight:600;letter-spacing:-0.01em}
+.oops p{margin:8px 0 0;font-size:15px;line-height:1.6;color:#5F5A6E}
+.oops .code{margin-top:6px;font-size:12.5px;color:#6E6880;font-variant-numeric:tabular-nums}
+.oops .retry{margin-top:20px;height:38px;padding:0 16px;border-radius:10px;display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#FFFFFF;background:#2B5BCC}
