@@ -7,6 +7,9 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var root = document.documentElement;
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  document.body.insertAdjacentHTML('afterbegin', '<svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">' +
+    '<symbol id="i-fs" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"></path></symbol>' +
+    '<symbol id="i-fs-off" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"></path></symbol></svg>');
   var ic = function (id, size) { return '<svg class="ic" width="' + (size || 16) + '" height="' + (size || 16) + '" aria-hidden="true"><use href="#' + id + '"></use></svg>'; };
   var store = {
     get: function (k, f) { try { var v = localStorage.getItem('andrii.' + k); return v == null ? f : JSON.parse(v); } catch (e) { return f; } },
@@ -145,7 +148,7 @@
     el.setAttribute('aria-label', o.title);
     el._w = w; w.el = el;
     var bar = o.frameless ? '' : '<div class="bar"><div class="t">' + (o.icon ? '<img src="' + o.icon + '" alt="" class="' + (o.sq ? 'sq' : '') + '">' : '') + '<b>' + esc(o.title) + '</b>' + (o.sub ? '<span>' + esc(o.sub) + '</span>' : '') + '</div>' +
-      '<div class="ctl"><button class="mn" aria-label="Minimise" title="Minimise">' + ic('i-min', 15) + '</button><button class="mx" aria-label="Maximise" title="Maximise">' + ic('i-max', 13) + '</button><button class="x" aria-label="Close" title="Close">' + ic('i-x', 15) + '</button></div></div>';
+      '<div class="ctl"><button class="mn" aria-label="Minimise" title="Minimise">' + ic('i-min', 15) + '</button><button class="mx" aria-label="Full screen" title="Full screen">' + ic('i-fs', 15) + '</button><button class="x" aria-label="Close" title="Close">' + ic('i-x', 15) + '</button></div></div>';
     el.innerHTML = bar + '<div class="body"></div>' + ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(function (g) { return '<i class="grip ' + g + '" data-g="' + g + '"></i>'; }).join('');
     w.body = el.querySelector('.body');
     var ww = Math.min(o.w || 980, A.w - 24), hh = Math.min(o.h || 680, A.h - 16);
@@ -211,7 +214,13 @@
     dockState();
     return w;
   }
-  function dockRect(id) { var d = $('#dock [data-app="' + (WM.map[id] && WM.map[id].o.dock || id) + '"]'); return d ? d.getBoundingClientRect() : null; }
+  // Where an icon sits in the Dock, from layout: in full screen the Dock is slid away and its live rect is off screen.
+  function dockRect(id) {
+    var dock = $('#dock'), d = $('#dock [data-app="' + (WM.map[id] && WM.map[id].o.dock || id) + '"]');
+    if (!d || !dock) return null;
+    var bottom = parseFloat(getComputedStyle(dock).bottom) || 14;
+    return { left: (innerWidth - dock.offsetWidth) / 2 + d.offsetLeft, top: innerHeight - bottom - dock.offsetHeight + d.offsetTop, width: d.offsetWidth, height: d.offsetHeight };
+  }
   function closeWin(w) {
     if (w.closed) return;
     w.closed = true;
@@ -221,6 +230,7 @@
     delete WM.map[w.id];
     if (w.o.onClose) w.o.onClose(w);
     dockState();
+    syncFs();
   }
   function minWin(w) {
     var d = dockRect(w.id);
@@ -232,6 +242,7 @@
     el.style.opacity = '0';
     setTimeout(function () { if (w.min) el.style.visibility = 'hidden'; el.classList.remove('anim'); }, 460);
     dockState();
+    syncFs();
   }
   function restoreWin(w) {
     w.min = false;
@@ -239,24 +250,78 @@
     el.style.visibility = '';
     requestAnimationFrame(function () { el.classList.add('anim'); el.style.transform = ''; el.style.opacity = ''; setTimeout(function () { el.classList.remove('anim'); }, 520); });
     front(w); dockState();
+    syncFs();
   }
   function maxWin(w) {
     var el = w.el;
     el.classList.add('anim');
-    if (!w.max) { w.prev = Object.assign({}, w.r); var A = WM.area(); w.max = true; el.classList.add('max'); place(w, { x: 6, y: A.y, w: innerWidth - 12, h: A.h }); }
+    if (!w.max) { w.prev = Object.assign({}, w.r); w.max = true; el.classList.add('max'); place(w, fsRect()); front(w); }
     else { w.max = false; el.classList.remove('max'); place(w, w.prev || w.r); }
-    el.style.transition = 'left .42s var(--spring), top .42s var(--spring), width .42s var(--spring), height .42s var(--spring)';
+    var b = el.querySelector('.bar .mx');
+    if (b) { b.innerHTML = ic(w.max ? 'i-fs-off' : 'i-fs', 15); b.title = w.max ? 'Exit full screen' : 'Full screen'; b.setAttribute('aria-label', b.title); }
+    el.style.transition = 'left .42s var(--spring), top .42s var(--spring), width .42s var(--spring), height .42s var(--spring), border-radius .3s var(--ease)';
     setTimeout(function () { el.style.transition = ''; el.classList.remove('anim'); }, 460);
+    syncFs();
+  }
+
+  // ---------------- full screen ----------------
+  // A window in full screen takes the whole screen: the menu bar and the Dock slide away, Saar tucks itself in
+  // (as it does for full-screen games) and the browser goes full screen too, when the page may ask for it.
+  var FS = { on: false, doc: false, leaving: false, saar: false };
+  function fsRect() { return { x: 0, y: 0, w: innerWidth, h: innerHeight }; }
+  function syncFs() {
+    var on = false;
+    if (!isPhone()) WM.each(function (w) { if (w.max && !w.min && !w.closed) on = true; });
+    if (on === FS.on) return;
+    FS.on = on;
+    root.classList.toggle('fs', on);
+    saarAside(on);
+    docFull(on);
+  }
+  function docFull(on) {
+    var d = document;
+    try {
+      if (on) {
+        if (!d.fullscreenElement && d.fullscreenEnabled && root.requestFullscreen) {
+          FS.doc = true;
+          var p = root.requestFullscreen({ navigationUI: 'hide' });
+          if (p && p.catch) p.catch(function () { FS.doc = false; });
+        }
+      } else if (FS.doc) {
+        FS.doc = false;
+        if (d.fullscreenElement) { FS.leaving = true; var x = d.exitFullscreen(); if (x && x.catch) x.catch(function () { FS.leaving = false; }); }
+      }
+    } catch (e) { FS.doc = false; }
+  }
+  document.addEventListener('fullscreenchange', function () {
+    if (document.fullscreenElement) return;
+    if (FS.leaving) { FS.leaving = false; return; }
+    if (!FS.doc) return;
+    FS.doc = false;
+    // Esc or the browser's own control ended full screen: the windows follow.
+    WM.each(function (w) { if (w.max && !w.closed) maxWin(w); });
+  });
+  function saarAside(on) {
+    var s = saarWin();
+    try {
+      if (!s || typeof s.setMode !== 'function') return;
+      if (on) { if (SA.mode !== 'hidden') { FS.saar = true; live(false); s.setMode('hidden'); } }
+      else if (FS.saar) { FS.saar = false; if (SA.mode !== 'open') s.setMode('compact'); }
+    } catch (e) { /* island not ready */ }
   }
   window.addEventListener('resize', function () {
     var A = WM.area();
     WM.each(function (w) {
-      if (w.max) place(w, { x: 6, y: A.y, w: innerWidth - 12, h: A.h });
+      if (w.max) place(w, fsRect());
       else place(w, { x: Math.max(A.x - w.r.w + 120, Math.min(innerWidth - 120, w.r.x)), y: Math.max(A.y, Math.min(innerHeight - 80, w.r.y)), w: Math.min(w.r.w, innerWidth - 16), h: Math.min(w.r.h, A.h) });
     });
+    syncFs();
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && WM.focus && !WM.focus.closed && !root.classList.contains('phone')) { var w = WM.focus; if (!w.o.frameless) closeWin(w); }
+    if (e.key !== 'Escape' || !WM.focus || WM.focus.closed || root.classList.contains('phone')) return;
+    var w = WM.focus;
+    if (w.max) maxWin(w);            // first Esc leaves full screen, like a video player
+    else if (!w.o.frameless) closeWin(w);
   });
 
   // ---------------- apps ----------------
