@@ -35,7 +35,7 @@ window.OS_CONTENT = (function () {
         ['What I can verify', 'A working group call and a first test group of friends. Open question: first-time guests. My next test would ask someone outside the group to join and explain exactly when others can hear them.']
       ],
       actions: [['app', 'Open Lobby', 'f-lobby', 'lobby'], ['case', 'Read the case study', 'i-book', 'lobby.html'], ['site', 'lobby-voice.online', 'i-ext', 'https://lobby-voice.online/']],
-      media: [['video', W + 'lobby/x-call.mp4', 'assets/en-pc-1.webp', 'A call in the working interface'], ['img', 'assets/en-pc-1.webp', '', 'Group call with the shared queue'], ['img', 'assets/en-pc-2.webp', '', 'The music queue next to the call'], ['img', 'assets/en-pc-13.webp', '', 'Desktop app'], ['img', 'assets/en-phone-2.webp', '', 'Phone'], ['img', 'assets/en-phone-6.webp', '', 'Phone']]
+      media: [['video', W + 'lobby/x-call.mp4', 'assets/en-pc-1.webp', 'A call in the working interface'], ['img', 'assets/en-pc-1.webp', '', 'Group call with the shared queue'], ['img', 'assets/en-pc-2.webp', '', 'The same call at night'], ['img', 'assets/en-pc-13.webp', '', 'The music queue next to the call'], ['img', 'assets/en-phone-2.webp', '', 'Phone'], ['img', 'assets/en-phone-6.webp', '', 'Phone']]
     },
     {
       id: 'saar', name: 'Saar', kind: 'An island for my Windows PC', color: '#16161a', tab: '#ffb340', thumb: 'media/shots/saar-home.webp', app: 'saar',
