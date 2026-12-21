@@ -9,7 +9,10 @@
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   document.body.insertAdjacentHTML('afterbegin', '<svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">' +
     '<symbol id="i-fs" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"></path></symbol>' +
-    '<symbol id="i-fs-off" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"></path></symbol></svg>');
+    '<symbol id="i-fs-off" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"></path></symbol>' +
+    '<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></symbol>' +
+    '<symbol id="i-pick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"></circle><path d="m8 12.3 2.7 2.7L16 9.6"></path></symbol>' +
+    '<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2.6"></rect><path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"></path></symbol></svg>');
   var ic = function (id, size) { return '<svg class="ic" width="' + (size || 16) + '" height="' + (size || 16) + '" aria-hidden="true"><use href="#' + id + '"></use></svg>'; };
   var store = {
     get: function (k, f) { try { var v = localStorage.getItem('andrii.' + k); return v == null ? f : JSON.parse(v); } catch (e) { return f; } },
@@ -17,11 +20,14 @@
   };
   var q = new URLSearchParams(location.search);
   var TOP = 52, DOCK = 96;
+  var SHOW = C.projects.filter(function (p) { return !p.hidden; });
+  function byId(id) { return C.projects.find(function (p) { return p.id === id; }); }
 
   // ---------------- pixel glyphs: the desktop's own icons, in the family of Lobby's bug and Solby's sun ----------------
   var GLYPHS = {
     work: { pal: { o: '#a86a12', a: '#f0a93a', l: '#ffd47e' }, px: ['..........', '.oooo.....', '.ollloooo.', '.oaaaaaaao', '.olllllllo', '.olllllllo', '.olllllllo', '.olllllllo', '.ooooooooo', '..........'] },
-    about: { pal: { h: '#3f76f2', b: '#2b5bcc' }, px: ['...hhhh...', '..hhhhhh..', '..hhhhhh..', '..hhhhhh..', '...hhhh...', '..........', '.bbbbbbbb.', 'bbbbbbbbbb', 'bbbbbbbbbb', 'bbbbbbbbbb'] },
+    // me: curls, a fringe and a black T-shirt
+    about: { pal: { h: '#6e4a33', k: '#4b3124', K: '#93654a', s: '#f4cfb7', d: '#e2ae95', e: '#54808a', t: '#1c1c21', T: '#34343c' }, px: ['..hkKhhh..', '.hKhhkhhk.', 'hhhkhhKhhh', 'khKhhhhkhh', 'hhhhshhhKh', 'hkhsshshhk', '.hsessesh.', '..ssddss..', '.ttdsstTt.', 'tttttttttt'] },
     mail: { pal: { e: '#ee5f55', f: '#b9372e' }, px: ['..........', '.eeeeeeee.', '.ffeeeeff.', '.effeeffe.', '.eeeffeee.', '.eeeeeeee.', '.eeeeeeee.', '.eeeeeeee.', '..........', '..........'] },
     cv: { pal: { g: '#6f7682', p: '#f6f3ec', t: '#3b4250', y: '#ffce12' }, px: ['.gggggg...', '.gppppgg..', '.gpppppgg.', '.gttttppg.', '.gppppppg.', '.gttttttg.', '.gppppppg.', '.gyyyyypg.', '.gppppppg.', '.gggggggg.'] },
     linkedin: { pal: { b: '#0a66c2', w: '#ffffff' }, px: ['.bbbbbbbb.', 'bbbbbbbbbb', 'bwwbbbbbbb', 'bbbbbbbbbb', 'bwwbwwwwbb', 'bwwbwwbwwb', 'bwwbwwbwwb', 'bwwbwwbwwb', 'bbbbbbbbbb', '.bbbbbbbb.'] }
@@ -67,6 +73,7 @@
     if (meta) meta.setAttribute('content', p === 'night' ? '#120f2c' : '#f1d6c3');
     drawTop();
     if (changed) {
+      skyMedia();
       if (window.SolbyHost) window.SolbyHost.skyChanged();
       WM.each(function (w) { if (w.onSky) w.onSky(p); });
     }
@@ -86,6 +93,34 @@
     else { p.set('srv', 'voice'); p.set('n', '4'); }
     return 'apps/lobby/preview.html?' + p.toString();
   }
+
+  // ---------------- pictures and films ----------------
+  // '@' in a path is the sky of the moment, so Lobby's forest in a picture has the same light as the window outside.
+  function ph(s) { return String(s || '').replace('@', SKY.phase); }
+  function src(s) { return 'src="' + esc(ph(s)) + '"' + (s.indexOf('@') >= 0 ? ' data-ph="' + esc(s) + '"' : ''); }
+  function film(s, play) { return '<video data-film="' + esc(s) + '" data-play="' + (play || 'auto') + '" muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>'; }
+  function skyMedia() {
+    document.querySelectorAll('img[data-ph]').forEach(function (i) { i.src = ph(i.dataset.ph); });
+    document.querySelectorAll('video[data-film*="@"]').forEach(function (v) { v.classList.remove('run'); v.removeAttribute('src'); v.load(); filmTick(v); });
+  }
+  // A film loads and plays only while it is on screen; on the desktop it rests as soon as a window is open.
+  var FO = 'IntersectionObserver' in window ? new IntersectionObserver(function (l) { l.forEach(function (e) { e.target._see = e.isIntersecting; filmTick(e.target); }); }, { threshold: .2 }) : null;
+  function filmTick(v) {
+    var desk = !!v.closest('#peek'), busy = desk && Object.keys(WM.map).some(function (k) { return !WM.map[k].min; });
+    var go = v._see && !document.hidden && !busy && (v.dataset.play !== 'hover' || v._want);
+    if (go) {
+      if (!v.getAttribute('src')) v.src = ph(v.dataset.film);
+      if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () { /* the poster stays */ }); }
+    } else if (!v.paused) v.pause();
+  }
+  function films(r) {
+    r.querySelectorAll('video[data-film]').forEach(function (v) {
+      v.addEventListener('playing', function () { v.classList.add('run'); });
+      if (FO) FO.observe(v); else { v._see = true; filmTick(v); }
+    });
+  }
+  function filmsAll() { document.querySelectorAll('video[data-film]').forEach(filmTick); }
+  document.addEventListener('visibilitychange', filmsAll);
 
   // ---------------- top bar ----------------
   function drawTop() {
@@ -318,6 +353,8 @@
     syncFs();
   });
   document.addEventListener('keydown', function (e) {
+    var v = !isPhone() && WM.focus && WM.focus.id === 'viewer' && !WM.focus.closed && !WM.focus.min && WM.focus.body;
+    if (v && v._turn && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); v._turn(e.key === 'ArrowRight' ? 1 : -1); return; }
     if (e.key !== 'Escape' || !WM.focus || WM.focus.closed || root.classList.contains('phone')) return;
     var w = WM.focus;
     if (w.max) maxWin(w);            // first Esc leaves full screen, like a video player
@@ -379,18 +416,20 @@
   function openWork(id, from) {
     if (isPhone()) return id ? phoneProject(id) : phoneWork();
     var w = openWin('work', {
-      title: 'Work', sub: C.projects.length + ' projects', icon: 'media/icons/work.svg', sq: true, w: 1060, h: 720, minW: 620, minH: 420, dock: 'work', from: from,
+      title: 'Work', sub: SHOW.length + ' projects', icon: 'media/icons/work.svg', sq: true, cls: 'sheetlike', w: 1240, h: 800, minW: 680, minH: 420, dock: 'work', from: from,
       build: function (body, win) {
-        body.innerHTML = '<div class="files"><nav class="side" aria-label="Projects"><h2>' + ic('i-folder', 15) + 'Projects</h2>' +
-          C.projects.map(function (p) { return '<button class="pitem" data-p="' + p.id + '" style="--fc:' + p.color + '"><span class="mini"></span><span class="tx"><b>' + esc(p.name) + '</b><small>' + esc(p.kind) + '</small></span></button>'; }).join('') +
+        body.innerHTML = '<div class="files"><nav class="side" aria-label="Projects"><h2>Projects</h2>' +
+          SHOW.map(function (p) { return '<button class="pitem" data-p="' + p.id + '" style="--fc:' + p.color + '"><span class="mini"></span><span class="tx"><b>' + esc(p.name) + '</b><small>' + esc(p.kind) + '</small></span></button>'; }).join('') +
           '</nav><div class="main"></div></div>';
+        var m = body.querySelector('.main');
+        wireProject(m);
         win.show = function (pid) {
-          var p = C.projects.find(function (x) { return x.id === pid; }) || C.projects[0];
+          var p = byId(pid) || SHOW[0];
           body.querySelectorAll('.pitem').forEach(function (b) { b.classList.toggle('on', b.dataset.p === p.id); });
-          var m = body.querySelector('.main');
           m.innerHTML = projectHtml(p);
-          m.scrollTop = 0;
-          wireProject(m, p);
+          m._p = p;
+          m.style.scrollBehavior = 'auto'; m.scrollTop = 0; m.style.scrollBehavior = '';
+          films(m);
           win.el.querySelector('.bar .t span').textContent = p.name;
         };
         body.querySelector('.side').addEventListener('click', function (e) { var b = e.target.closest('.pitem'); if (b) win.show(b.dataset.p); });
@@ -401,36 +440,45 @@
     return w;
   }
 
-  // One project page, used by the Work window and by the phone.
-  function projectHtml(p, phone) {
-    var A = p.actions.map(function (a, i) {
-      var main = i === 0;
-      var img = a[2] === 'f-lobby' ? '<img src="' + APPS.lobby.icon + '" alt="">' : a[2] === 'f-solby' ? '<img src="' + APPS.solby.icon + '" alt="">' : ic(a[2], 17);
-      return '<button class="btn ' + (main ? 'main' : 'soft') + '" data-act="' + a[0] + '" data-v="' + esc(a[3]) + '">' + img + esc(a[1]) + '</button>';
-    }).join('');
-    var facts = p.facts ? '<div class="facts">' + p.facts.map(function (f) { return '<div>' + ic(f[2], 18) + '<b>' + esc(f[0]) + '</b><span>' + esc(f[1]) + '</span></div>'; }).join('') + '</div>' : '';
-    var media = '<div class="media" role="list">' + p.media.map(function (m, i) {
-      var poster = m[0] === 'video' ? (m[2] || '') : m[1];
-      return '<button role="listitem" data-m="' + i + '" aria-label="Open: ' + esc(m[3]) + '"><div class="th"><img src="' + esc(poster) + '" alt="" loading="lazy">' + (m[0] === 'video' ? '<span class="play">' + ic('i-play', 14) + 'Video</span>' : '') + '</div><small>' + esc(m[3]) + '</small></button>';
-    }).join('') + '</div>';
-    var i = C.projects.indexOf(p), nx = C.projects[(i + 1) % C.projects.length];
-    var note = phone && (p.id === 'saar' || p.id === 'solby') ? '<div class="pcnote">' + ic('i-monitor', 18) + '<span>' + (p.id === 'saar' ? 'Saar lives at the top of a Windows screen. Open this portfolio on a computer to try the real island.' : 'Solby is a Windows browser. Open this portfolio on a computer to try the real frame, tabs and Guard.') + '</span></div>' : '';
-    return '<article class="proj" style="--fc:' + p.color + '">' +
-      '<div class="kind">' + ic(p.app ? 'i-monitor' : 'i-folder', 16) + esc(p.kind) + '</div>' +
-      '<h2>' + esc(p.name) + '</h2><p class="q">' + esc(p.q) + '</p>' +
-      '<div class="meta"><div>' + ic('i-info', 16) + '<span><b>Status</b>' + esc(p.status) + '</span></div><div>' + ic('i-user', 16) + '<span><b>My role</b>' + esc(p.role) + '</span></div>' +
-      (p.dev ? '<div>' + ic('i-chip', 16) + '<span><b>Development</b>' + esc(p.dev) + '</span></div>' : '') + '</div>' +
-      note + (A && !(phone && note && p.id === 'saar') ? '<div class="acts">' + A + '</div>' : '') +
-      '<p class="lead">' + esc(p.lead) + '</p>' + facts + media +
-      p.sections.map(function (s) { return '<h3>' + esc(s[0]) + '</h3><p class="s">' + esc(s[1]) + '</p>'; }).join('') +
-      '<div class="next">Next<button data-next="' + nx.id + '">' + esc(nx.name) + ic('i-arrow', 16) + '</button></div></article>';
+  // A picture or a film of a project; a click opens it large.
+  function figHtml(p, i) {
+    var m = p.media[i], f = m[0] === 'video';
+    return '<button class="fig' + (m[4] ? ' ' + m[4] : '') + '" data-m="' + i + '" aria-label="Open large: ' + esc(m[3]) + '"><span class="im"><img ' + src(f ? m[2] : m[1]) + ' alt="" loading="lazy">' + (f ? film(m[1]) : '') + '</span><small>' + esc(m[3]) + '</small></button>';
   }
-  function wireProject(m, p) {
+  function actHtml(a, i) {
+    var img = a[2] === 'f-lobby' ? '<img src="' + APPS.lobby.icon + '" alt="">' : a[2] === 'f-solby' ? '<img src="' + APPS.solby.icon + '" alt="">' : '';
+    return '<button class="' + (i ? 'lnk' : 'btn main') + '" data-act="' + a[0] + '" data-v="' + esc(a[3]) + '">' + (i ? '' : img) + esc(a[1]) + (i ? ic(a[0] === 'site' ? 'i-ext' : 'i-fwd', 15) : '') + '</button>';
+  }
+  // One project page, used by the Work window and by the phone: the question, the picture, then every decision with its proof.
+  function projectHtml(p, phone) {
+    var used = { 0: 1 };
+    var sections = p.sections.map(function (x) {
+      var list = x[2] == null ? [] : [].concat(x[2]);
+      list.forEach(function (i) { used[i] = 1; });
+      return '<section><h3>' + esc(x[0]) + '</h3><p class="s">' + esc(x[1]) + '</p>' + (list.length ? '<div class="figs n' + list.length + '">' + list.map(function (i) { return figHtml(p, i); }).join('') + '</div>' : '') + '</section>';
+    }).join('');
+    var rest = p.media.map(function (m, i) { return used[i] ? '' : figHtml(p, i); }).join('');
+    var facts = p.facts ? '<div class="facts">' + p.facts.map(function (f) { return '<div>' + ic(f[2], 22) + '<b>' + esc(f[0]) + '</b><span>' + esc(f[1]) + '</span></div>'; }).join('') + '</div>' : '';
+    var onPc = phone && (p.id === 'saar' || p.id === 'solby');
+    var note = onPc ? '<div class="pcnote">' + ic('i-monitor', 20) + '<span>' + (p.id === 'saar' ? 'Saar lives at the top of a Windows screen. Open this page on a computer to try the real one.' : 'Solby is a Windows browser. Open this page on a computer to try the real frame, tabs and Guard.') + '</span></div>' : '';
+    var acts = p.actions.length && !onPc ? '<div class="acts">' + p.actions.map(actHtml).join('') + '</div>' : '';
+    var meta = [['i-info', 'Status', p.status], ['i-user', 'My role', p.role]].concat(p.dev ? [['i-chip', 'Development', p.dev]] : []);
+    var nx = SHOW[(SHOW.indexOf(p) + 1) % SHOW.length];
+    return '<article class="proj" style="--fc:' + p.color + '">' +
+      '<p class="kind">' + esc(p.kind) + '</p><h2>' + esc(p.name) + '</h2><p class="q">' + esc(p.q) + '</p>' + note + acts +
+      '<div class="hero">' + figHtml(p, 0) + '</div>' +
+      '<p class="lead">' + esc(p.lead) + '</p>' + facts +
+      '<dl class="meta">' + meta.map(function (m) { return '<div><dt>' + ic(m[0], 17) + m[1] + '</dt><dd>' + esc(m[2]) + '</dd></div>'; }).join('') + '</dl>' +
+      sections + (rest ? '<section><h3>More pictures</h3><div class="rest">' + rest + '</div></section>' : '') +
+      '<div class="next"><span>Next project</span><button class="lnk" data-next="' + nx.id + '">' + esc(nx.name) + ic('i-fwd', 17) + '</button></div></article>';
+  }
+  // Listens once per page: the project on it is m._p.
+  function wireProject(m) {
     m.addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.next) { if (isPhone()) { phoneProject(b.dataset.next, true); } else WM.map.work && WM.map.work.show(b.dataset.next); return; }
-      if (b.dataset.m != null) { openViewer(p, +b.dataset.m); return; }
+      if (b.dataset.m != null) { openViewer(m._p, +b.dataset.m); return; }
       var act = b.dataset.act, v = b.dataset.v, r = b.getBoundingClientRect();
       if (act === 'app') { if (v === 'lobby') openLobby(r); else if (v === 'solby') solbyWin(r); }
       else if (act === 'island') saarOpen();
@@ -443,40 +491,43 @@
   function openViewer(p, i) {
     if (isPhone()) return phoneViewer(p, i);
     return openWin('viewer', {
-      title: p.name, sub: 'Media', icon: 'media/icons/work.svg', sq: true, w: 1040, h: 700, minW: 480, minH: 340, dock: 'work',
+      title: p.name, sub: 'Pictures', icon: 'media/icons/work.svg', sq: true, w: 1240, h: 810, minW: 480, minH: 340, dock: 'work',
       build: function (body, w) { w.go = function (pp, ii) { viewerFill(body, pp, ii); w.el.querySelector('.bar .t b').textContent = pp.name; }; w.go(p, i); },
       again: function (w) { w.go(p, i); }
     });
   }
   function viewerFill(body, p, i) {
     var n = p.media.length, m = p.media[(i + n) % n];
-    body.innerHTML = '<div class="viewer"><div class="stage">' + (m[0] === 'video' ? '<video src="' + esc(m[1]) + '" poster="' + esc(m[2] || '') + '" controls autoplay muted loop playsinline></video>' : '<img src="' + esc(m[1]) + '" alt="' + esc(m[3]) + '">') + '</div>' +
-      '<div class="cap"><span class="grow">' + esc(m[3]) + ' · ' + ((i + n) % n + 1) + ' / ' + n + '</span><button data-d="-1" aria-label="Previous">' + ic('i-back', 18) + '</button><button data-d="1" aria-label="Next">' + ic('i-fwd', 18) + '</button></div></div>';
-    body.querySelector('.cap').onclick = function (e) { var b = e.target.closest('[data-d]'); if (b) viewerFill(body, p, (i + +b.dataset.d + n) % n); };
+    body.innerHTML = '<div class="viewer"><div class="stage">' + (m[0] === 'video' ? '<video src="' + esc(ph(m[1])) + '" poster="' + esc(ph(m[2])) + '" controls autoplay muted loop playsinline></video>' : '<img src="' + esc(ph(m[1])) + '" alt="' + esc(m[3]) + '">') + '</div>' +
+      '<div class="cap"><span class="grow">' + esc(m[3]) + '</span><span class="n">' + ((i + n) % n + 1) + ' of ' + n + '</span><button data-d="-1" aria-label="Previous picture">' + ic('i-back', 18) + '</button><button data-d="1" aria-label="Next picture">' + ic('i-fwd', 18) + '</button></div></div>';
+    body._turn = function (d) { viewerFill(body, p, (i + d + n) % n); };
+    body.querySelector('.cap').onclick = function (e) { var b = e.target.closest('[data-d]'); if (b) body._turn(+b.dataset.d); };
   }
 
   function aboutHtml() {
-    return '<div class="about"><div class="in"><div class="card">' +
-      '<div class="avatar" aria-hidden="true">?</div><h2>' + esc(ME.name) + '</h2><p class="role">' + esc(ME.role) + '</p>' +
-      '<div class="rows"><div>' + ic('i-pin', 16) + esc(ME.place) + '</div><div><span class="dot" style="margin:0 4px"></span>' + esc(ME.open) + '</div><div>' + ic('i-monitor', 16) + 'Office or remote</div></div>' +
-      '<div class="contact"><button class="btn main" data-c="mail">' + ic('i-mail', 17) + 'Email me</button><button class="btn soft" data-c="copy">' + ic('i-note', 17) + '<span>' + esc(ME.email) + '</span></button>' +
-      '<a class="btn soft" href="' + ME.linkedin + '" target="_blank" rel="noopener">' + ic('i-users', 17) + 'LinkedIn</a><a class="btn soft" href="' + ME.cv + '" download>' + ic('i-download', 17) + 'Download CV (PDF)</a></div></div>' +
-      '<div class="bio"><h3>About me</h3><p>I test my ideas with working software.</p>' + ME.bio.map(function (b) { return '<p>' + esc(b) + '</p>'; }).join('') +
-      '<h3>How I work</h3><div class="list">' + ME.tools.map(function (t) { return '<div>' + ic(t[0], 18) + '<b>' + esc(t[1]) + '</b><span>' + esc(t[2]) + '</span></div>'; }).join('') + '</div>' +
-      '<h3>Languages</h3><div class="list">' + ME.langs.map(function (l) { return '<div>' + ic('i-msg', 18) + '<b>' + esc(l[0]) + '</b><span>' + esc(l[1]) + '</span></div>'; }).join('') + '</div></div></div></div>';
+    var row = function (i, b, t) { return '<li>' + ic(i, 20) + '<div><b>' + esc(b) + '</b><span>' + esc(t) + '</span></div></li>'; };
+    return '<div class="about"><div class="poster"><p class="nm" aria-hidden="true">' + esc(ME.name.split(' ')[0]) + '</p><img src="' + ME.photo + '" alt="' + esc(ME.name) + '" width="640" height="800"></div>' +
+      '<div class="bio"><h2>' + esc(ME.motto) + '</h2>' + ME.story.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') +
+      '<div class="rows"><div><span class="dot"></span>' + esc(ME.open) + '</div><div>' + ic('i-pin', 18) + esc(ME.place) + ', office or remote</div></div>' +
+      '<div class="acts"><a class="btn main" href="mailto:' + ME.email + '">Email me</a><button class="lnk" data-c="copy">Copy address' + ic('i-copy', 15) + '</button><a class="lnk" href="' + ME.linkedin + '" target="_blank" rel="noopener">LinkedIn' + ic('i-ext', 15) + '</a><a class="lnk" href="' + ME.cv + '" download>CV' + ic('i-download', 15) + '</a></div>' +
+      '<h3>What I’m good at</h3><ul class="good">' + ME.strengths.map(function (g) {
+        return '<li>' + ic(g.icon, 24) + '<div><h4>' + esc(g.t) + '</h4><p>' + esc(g.p) + '</p><div class="ex">' + g.ids.map(function (id) { var p = byId(id); return '<button class="lnk" data-p="' + id + '">' + esc(p.short || p.name) + ic('i-fwd', 13) + '</button>'; }).join('') + '</div></div></li>';
+      }).join('') + '</ul>' +
+      '<h3>What I work with</h3><ul class="two">' + ME.tools.map(function (t) { return row(t[0], t[1], t[2]); }).join('') + '</ul>' +
+      '<h3>Languages</h3><ul class="two">' + ME.langs.map(function (l) { return row('i-msg', l[0], l[1]); }).join('') + '</ul></div></div>';
   }
   function wireAbout(el) {
     el.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-c]');
+      var b = e.target.closest('[data-c], [data-p]');
       if (!b) return;
-      if (b.dataset.c === 'mail') location.href = 'mailto:' + ME.email;
+      if (b.dataset.p) { if (isPhone()) phoneProject(b.dataset.p); else openWork(b.dataset.p, b.getBoundingClientRect()); }
       else copy(ME.email, 'Email copied');
     });
   }
   function openAbout(from) {
     if (isPhone()) return phoneAbout();
     return openWin('about', {
-      title: 'About me', sub: ME.name, icon: 'media/icons/about.svg', sq: true, w: 900, h: 640, minW: 560, minH: 380, from: from,
+      title: 'About me', sub: '', icon: 'media/icons/about.svg', sq: true, cls: 'sheetlike about-win', w: 1120, h: 780, minW: 720, minH: 420, from: from,
       build: function (body) { body.innerHTML = aboutHtml(); wireAbout(body); }
     });
   }
@@ -598,19 +649,46 @@
   }
 
   // ---------------- desktop ----------------
-  var FOLDERS = ['lobby', 'saar', 'solby', 'bolt', 'pc', 'organic', 'tallink', 'pilk', 'restart'];
+  var PEEK = [['lobby', 'auto'], ['saar', 'hover'], ['bolt', 'hover']];      // the main works, open on the desktop (and widgets on a phone)
+  var FOLDERS = SHOW.filter(function (p) { return !PEEK.some(function (k) { return k[0] === p.id; }); });
+  function peekHtml(id, play, phone) {
+    var p = byId(id), a = p.actions[0];
+    return '<article class="pw pw-' + id + '" data-p="' + id + '" style="--fc:' + p.color + '"><div class="im"><img ' + src(p.thumb) + ' alt="">' + film(p.small || p.media[0][1], phone ? 'auto' : play) + '</div>' +
+      '<div class="ft">' + (p.app ? '<img src="' + APPS[p.app].icon + '" alt=""' + (APPS[p.app].sq ? ' class="sq"' : '') + '>' : '<span class="mini"></span>') + '<div class="tx"><b>' + esc(p.name) + '</b><small>' + esc(p.qs || p.q) + '</small></div>' +
+      '<button class="btn soft small" data-try="' + a[0] + '" data-v="' + esc(a[3]) + '" aria-label="Try ' + esc(p.name) + '">Try it</button></div>' +
+      '<button class="hit" aria-label="' + esc(p.name + '. ' + p.q) + '"></button></article>';
+  }
+  function wirePeek(el) {
+    el.addEventListener('click', function (e) {
+      var w = e.target.closest('.pw');
+      if (!w) return;
+      var t = e.target.closest('[data-try]'), r = (t || w).getBoundingClientRect();
+      if (t) { if (t.dataset.try === 'app') openLobby(w.getBoundingClientRect()); else if (t.dataset.try === 'island') saarOpen('home'); else openUrl(t.dataset.v, r); return; }
+      if (isPhone()) phoneProject(w.dataset.p); else openWork(w.dataset.p, r);
+    });
+    el.querySelectorAll('.pw').forEach(function (w) {
+      var v = w.querySelector('video');
+      if (v.dataset.play !== 'hover') return;
+      var on = function () { v._want = true; filmTick(v); }, off = function () { v._want = false; v.classList.remove('run'); filmTick(v); setTimeout(function () { if (!v._want && v.getAttribute('src')) v.currentTime = 0; }, 360); };
+      w.addEventListener('pointerenter', on); w.addEventListener('pointerleave', off);
+      w.addEventListener('focusin', on); w.addEventListener('focusout', off);
+    });
+    films(el);
+  }
   function drawDesk() {
     $('#hello').innerHTML =
-      '<span class="status"><span class="dot"></span>' + esc(ME.open) + '</span>' +
+      '<div class="who"><button class="face" id="face-go" aria-label="About me"><img src="' + ME.face + '" alt="Portrait of ' + esc(ME.name) + '" width="76" height="76"></button><span class="status"><span class="dot"></span>' + esc(ME.open) + '</span></div>' +
       '<h1>' + esc(ME.name) + '</h1><p class="hi">' + esc(ME.role) + ' in Tallinn. ' + esc(ME.hello) + '</p><p class="intro">' + esc(ME.intro) + '</p>' +
-      '<div class="acts"><button class="btn main" id="tour-go">' + ic('i-play', 17) + 'Take the 1-minute tour</button><button class="btn soft" id="lobby-go">' + appImg('lobby') + 'Open Lobby</button></div>' +
-      '<div class="links"><a href="' + ME.cv + '" download>' + ic('i-download', 16) + 'CV</a><a href="mailto:' + ME.email + '">' + ic('i-mail', 16) + 'Email</a><a href="' + ME.linkedin + '" target="_blank" rel="noopener">' + ic('i-users', 16) + 'LinkedIn</a><a href="classic.html">' + ic('i-file', 16) + 'Simple version</a></div>';
+      '<div class="acts"><button class="btn main" id="work-go">See the work</button><button class="lnk" id="tour-go">Take the 1-minute tour' + ic('i-fwd', 15) + '</button></div>' +
+      '<div class="links"><a href="' + ME.cv + '" download>' + ic('i-download', 17) + 'CV</a><a href="mailto:' + ME.email + '">' + ic('i-mail', 17) + 'Email</a><a href="' + ME.linkedin + '" target="_blank" rel="noopener">' + ic('i-users', 17) + 'LinkedIn</a><a href="classic.html">' + ic('i-file', 17) + 'Simple version</a></div>';
+    $('#face-go').onclick = function (e) { openAbout(e.currentTarget.getBoundingClientRect()); };
+    $('#work-go').onclick = function (e) { openWork(null, e.currentTarget.getBoundingClientRect()); };
     $('#tour-go').onclick = function () { tour(0); };
-    $('#lobby-go').onclick = function (e) { openLobby(e.currentTarget.getBoundingClientRect()); };
-    $('#folders').innerHTML = FOLDERS.map(function (id) {
-      var p = C.projects.find(function (x) { return x.id === id; });
-      return '<button class="folder' + (p.app ? ' app' : '') + '" role="listitem" data-p="' + id + '" style="--fc:' + p.color + ';--ft:' + p.tab + '" aria-label="' + esc(p.name + ' — ' + p.kind) + '">' +
-        '<span class="art"><span class="back"></span><span class="paper"><img src="' + esc(p.thumb) + '" alt="" loading="lazy"></span><span class="front"><i></i></span>' + (p.app ? '<img class="badge" src="' + APPS[p.app].icon + '" alt="">' : '') + '</span>' +
+    $('#peek .pgrid').innerHTML = PEEK.map(function (k) { return peekHtml(k[0], k[1]); }).join('');
+    wirePeek($('#peek .pgrid'));
+    $('#folders').innerHTML = FOLDERS.map(function (p) {
+      return '<button class="folder' + (p.app ? ' app' : '') + '" role="listitem" data-p="' + p.id + '" style="--fc:' + p.color + ';--ft:' + p.tab + '" aria-label="' + esc(p.name + '. ' + p.kind) + '">' +
+        '<span class="art"><span class="back"></span><span class="paper"><img ' + src(p.thumb) + ' alt="" loading="lazy"></span><span class="front"><i></i></span>' + (p.app ? '<img class="badge" src="' + APPS[p.app].icon + '" alt="">' : '') + '</span>' +
         '<span class="lbl"><b>' + esc(p.short || p.name) + '</b></span></button>';
     }).join('');
     $('#folders').addEventListener('click', function (e) { var b = e.target.closest('.folder'); if (b) openWork(b.dataset.p, b.querySelector('.art').getBoundingClientRect()); });
@@ -638,6 +716,7 @@
       var on = !!WM.map[id] || Object.keys(WM.map).some(function (k) { return WM.map[k].o.dock === id; }) || (id === 'solby' && window.SolbyHost && window.SolbyHost.isOpen());
       d.classList.toggle('on', on || id === 'saar');
     });
+    filmsAll();
   }
 
   // ---------------- tour ----------------
@@ -645,7 +724,7 @@
     { t: 'Saar, my island for Windows', p: 'It’s the real one, live at the top of this screen. Type “timer 10” or “15% of 2400” in its search line. Then copy any text on the desktop and see what it offers.', go: function () { saarOpen('home'); } },
     { t: 'Lobby, a voice app for friends who game', p: 'The real interface with sample friends and a server. Try the chats, the voice room and the Terrarium — and watch Saar notice the call.', go: function () { collapseSaar(); openLobby(); } },
     { t: 'Solby, my browser', p: 'The frame is today’s sky. My web prototypes open inside it — try a tile, or the Guard test with a fake Steam address.', go: function () { solbyWin(); } },
-    { t: 'Every project has a folder', p: 'The question, what I decided, what I took back and what I’d test next. Start with Lobby.', go: function () { openWork('lobby'); } },
+    { t: 'Every project has its story', p: 'The question, what I decided, what I took back and what I’d test next, with a picture under each decision.', go: function () { openWork('lobby'); } },
     { t: 'Thanks for looking around', p: ME.open + '. ' + ME.place + ', office or remote.', go: function () { }, end: true }
   ];
   var TI = -1;
@@ -658,8 +737,8 @@
     var s = STEPS[i];
     el.hidden = false;
     el.innerHTML = '<button class="x" aria-label="Close the tour">' + ic('i-x', 16) + '</button><div class="step">Tour · ' + (i + 1) + ' of ' + STEPS.length + '<span class="bars">' + STEPS.map(function (x, k) { return '<i class="' + (k <= i ? 'on' : '') + '"></i>'; }).join('') + '</span></div>' +
-      '<h3>' + esc(s.t) + '</h3><p>' + esc(s.p) + '</p><div class="row">' + (i ? '<button class="btn soft small" data-t="back">' + ic('i-back', 15) + 'Back</button>' : '') + '<span class="grow"></span>' +
-      (s.end ? '<a class="btn soft small" href="' + ME.cv + '" download>' + ic('i-download', 15) + 'CV</a><a class="btn main small" href="mailto:' + ME.email + '">' + ic('i-mail', 15) + 'Email me</a>' : '<button class="btn main small" data-t="next">Next' + ic('i-fwd', 15) + '</button>') + '</div>';
+      '<h3>' + esc(s.t) + '</h3><p>' + esc(s.p) + '</p><div class="row">' + (i ? '<button class="btn soft small" data-t="back">Back</button>' : '') + '<span class="grow"></span>' +
+      (s.end ? '<a class="btn soft small" href="' + ME.cv + '" download>Download CV</a><a class="btn main small" href="mailto:' + ME.email + '">Email me</a>' : '<button class="btn main small" data-t="next">Next</button>') + '</div>';
     requestAnimationFrame(function () { el.classList.add('on'); });
     el.onclick = function (e) {
       if (e.target.closest('.x')) return tour(-1);
@@ -670,24 +749,28 @@
   }
 
   // ---------------- phone ----------------
-  var PH = { built: false, stack: [] };
+  var PH = { built: false, stack: [] }, DESK = false;
   function isPhone() { return root.classList.contains('phone'); }
   function decideMode() {
     var v = q.get('view');
     var phone = v === 'phone' ? true : v === 'desktop' ? false : (innerWidth < 1024 || innerHeight < 560);
     root.classList.toggle('phone', phone);
     if (phone && !PH.built) buildPhone();
+    if (!phone && !DESK) { DESK = true; drawDesk(); }      // a phone never downloads the desktop's pictures
   }
   function buildPhone() {
     PH.built = true;
     var apps = [['lobby', appImg('lobby'), 'Lobby'], ['solby', appImg('solby'), 'Solby'], ['saar', appImg('saar'), 'Saar'], ['work', glyph('work'), 'Work'],
       ['about', glyph('about'), 'About'], ['cv', glyph('cv'), 'CV'], ['mail', glyph('mail'), 'Email'], ['in', glyph('linkedin'), 'LinkedIn']];
     $('#phone').innerHTML = '<button class="tap-island" aria-label="Saar — about the island"></button><div class="home">' +
-      '<div class="who"><span class="status"><span class="dot"></span>' + esc(ME.open) + '</span><h1>' + esc(ME.name) + '</h1><p>' + esc(ME.role) + ' in Tallinn. ' + esc(ME.hello) + '</p>' +
-      '<div class="row"><a class="btn main" href="mailto:' + ME.email + '">' + ic('i-mail', 17) + 'Email me</a><a class="btn soft" href="' + ME.cv + '" target="_blank" rel="noopener">' + ic('i-download', 17) + 'CV</a></div></div>' +
+      '<div class="who"><div class="row1"><button class="face" data-app="about" aria-label="About me"><img src="' + ME.face + '" alt="Portrait of ' + esc(ME.name) + '" width="62" height="62"></button><span class="dot"></span>' + esc(ME.open) + '</div>' +
+      '<h1>' + esc(ME.name) + '</h1><p>' + esc(ME.role) + ' in Tallinn. ' + esc(ME.hello) + '</p>' +
+      '<div class="row"><a class="btn main" href="mailto:' + ME.email + '">Email me</a><a class="btn soft" href="' + ME.cv + '" target="_blank" rel="noopener">CV</a></div></div>' +
+      '<div class="widgets">' + PEEK.map(function (k) { return peekHtml(k[0], k[1], true); }).join('') + '</div>' +
       '<div class="grid">' + apps.map(function (a) { return '<button class="app" data-app="' + a[0] + '">' + a[1] + '<span>' + esc(a[2]) + '</span></button>'; }).join('') + '</div>' +
-      '<section class="section"><h2>' + ic('i-folder', 15) + 'Work</h2>' + C.projects.map(pcard).join('') + '</section></div>' +
+      '<section class="section"><h2>More work</h2>' + FOLDERS.map(pcard).join('') + '</section></div>' +
       '<nav class="pdock" aria-label="Dock">' + [['lobby', appImg('lobby')], ['solby', appImg('solby')], ['work', glyph('work')], ['about', glyph('about')]].map(function (a) { return '<button data-app="' + a[0] + '" aria-label="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</nav>';
+    wirePeek($('#phone .widgets'));
     $('#phone').addEventListener('click', function (e) {
       if (e.target.closest('.tap-island')) return phoneProject('saar');
       var c = e.target.closest('.pcard'); if (c) return phoneProject(c.dataset.p);
@@ -700,7 +783,7 @@
     window.addEventListener('popstate', function () { if (PH.stack.length) closeSheet(true); });
   }
   function pcard(p) {
-    return '<button class="pcard" data-p="' + p.id + '" style="--fc:' + p.color + '"><span class="th"><img src="' + esc(p.thumb) + '" alt="" loading="lazy"></span><span><b>' + esc(p.name) + '</b><small>' + esc(p.kind) + '</small><em>' + esc(p.q) + '</em></span></button>';
+    return '<button class="pcard" data-p="' + p.id + '" style="--fc:' + p.color + '"><span class="th"><img ' + src(p.thumb) + ' alt="" loading="lazy"></span><span class="tx"><b>' + esc(p.name) + '</b><em>' + esc(p.q) + '</em></span></button>';
   }
   function sheet(title, html, after) {
     var s = document.createElement('section');
@@ -730,12 +813,12 @@
       b.appendChild(f);
     });
   }
-  function phoneWork() { sheet('Work', '<div style="padding:16px 14px 40px">' + C.projects.map(pcard).join('') + '</div>', function (b) { b.addEventListener('click', function (e) { var c = e.target.closest('.pcard'); if (c) phoneProject(c.dataset.p); }); }); }
+  function phoneWork() { sheet('Work', '<div class="list">' + SHOW.map(pcard).join('') + '</div>', function (b) { b.addEventListener('click', function (e) { var c = e.target.closest('.pcard'); if (c) phoneProject(c.dataset.p); }); }); }
   function phoneProject(id, replace) {
-    var p = C.projects.find(function (x) { return x.id === id; });
+    var p = byId(id);
     if (!p) return;
-    if (replace && PH.stack.length) { var top = PH.stack[PH.stack.length - 1]; var body = top.querySelector('.sh-body'); body.innerHTML = projectHtml(p, true); body.scrollTop = 0; top.querySelector('.sh-bar b').textContent = p.name; wireProject(body, p); return; }
-    sheet(p.name, projectHtml(p, true), function (b) { wireProject(b, p); });
+    if (replace && PH.stack.length) { var top = PH.stack[PH.stack.length - 1]; var body = top.querySelector('.sh-body'); body.innerHTML = projectHtml(p, true); body._p = p; body.scrollTop = 0; top.querySelector('.sh-bar b').textContent = p.name; films(body); return; }
+    sheet(p.name, projectHtml(p, true), function (b) { b._p = p; wireProject(b); films(b); });
   }
   function phoneAbout() { sheet('About me', aboutHtml(), function (b) { wireAbout(b); }); }
   function phoneViewer(p, i) { sheet(p.name, '', function (b) { b.style.background = '#111013'; viewerFill(b, p, i); }); }
@@ -776,7 +859,7 @@
   }
 
   function start() {
-    drawDesk(); drawDock(); wallpaper();
+    drawDock(); wallpaper();
     $('#me-btn').onclick = function (e) { openAbout(e.currentTarget.getBoundingClientRect()); };
     $('#nav-work').onclick = function (e) { openWork(null, e.currentTarget.getBoundingClientRect()); };
     $('#nav-about').onclick = function (e) { openAbout(e.currentTarget.getBoundingClientRect()); };

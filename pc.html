@@ -1,29 +1,38 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mänguarvutid.ee — Andrii Shnayder</title>
-<meta name="description" content="An independent gaming PC picker concept using modelled performance and a proposed A/B test.">
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
-<link rel="preload" href="assets/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="portfolio.css"><script defer src="portfolio.js"></script></head>
+<title>Mänguarvutid.ee. Andrii Shnayder</title>
+<meta name="description" content="A gaming PC store that starts with the games a buyer plays instead of a table of specifications.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="os/fonts/onest-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css"><script defer src="portfolio.js"></script></head>
 <body id="top">
-<a class="skip" href="#story">Skip to case</a>
-<header><a class="brand" href="index.html"><img alt="" src="mark.svg" width="38" height="38">Andrii Shnayder</a>
-<nav><a href="index.html#work">Work</a><a href="index.html#about">About</a><a href="Andrii-Shnayder-CV.pdf" target="_blank">CV ↗</a></nav>
-<a class="smallcv" href="Andrii-Shnayder-CV.pdf">CV ↗</a><a href="#contact" class="pill">Get in touch <span>↗</span></a></header>
-<main class="story" id="story"><a class="back" href="index.html#work">← Selected work</a>
- <div class="over">03 &nbsp; / &nbsp; Mänguarvutid.ee</div><h1>Which PC will run my game?</h1>
- <div class="facts"><div><b>My role</b>Picker logic, first-screen sketch, store structure and test plan</div><div><b>Project status</b>Independent Shopify concept · Modelled frame rates</div></div>
- <figure><video controls playsinline muted loop preload="metadata" src="assets/work/manguarvutid/picker.mp4#t=0.1" aria-label="The four-step picker in the working Shopify theme"></video><figcaption>The four-step picker in the working Shopify theme</figcaption></figure>
-<h2>Start with what a player knows</h2><p>My hypothesis was that a first-time buyer could name their games and monitor resolution more easily than a graphics card. I replaced the initial specification comparison with four choices.</p>
+<a class="skip" href="#story">Skip to the case</a>
+<header><a class="brand" href="index.html"><img alt="" src="mark.svg" width="32" height="32">Andrii Shnayder</a>
+<nav><a class="w" href="index.html#work">Work</a><a class="w" href="index.html#about">About</a><a href="Andrii-Shnayder-CV.pdf" target="_blank">CV</a><a class="btn small" href="#contact">Get in touch</a></nav></header>
+<main class="story" id="story"><a class="back" href="index.html#work">Work</a>
+<p class="kind">Gaming PC store · Shopify</p><h1>Mänguarvutid.ee</h1><p class="q">Which PC will run my game?</p>
+<div class="acts"><a class="btn" href="#fps">Try the picker’s logic</a></div>
+<figure><video autoplay muted loop playsinline preload="metadata" poster="assets/work/manguarvutid/picker.jpg" src="assets/work/manguarvutid/picker.mp4" aria-label="Four choices and one answer, in the working Shopify theme"></video><figcaption>Four choices and one answer, in the working Shopify theme</figcaption></figure>
+<div class="facts"><div><b>Status</b>Independent Shopify concept · Modelled frame rates</div><div><b>My role</b>Picker logic, first-screen sketch, store structure and test plan</div></div>
+<h2>Start with what a player knows</h2>
+<p class="t">My hypothesis was that a first-time buyer could name their games and monitor resolution more easily than a graphics card. I replaced the initial specification comparison with four choices.</p>
 <ol class="flow"><li>Device</li><li>Game type</li><li>Resolution</li><li>Target FPS</li></ol>
-<p>The least expensive machine that meets the target appears first. The card still shows its components and the modelled frame rate for each game, so a buyer can check the recommendation.</p>
-<section class="demo"><div class="over">Prototype data · Challenge 1.1 at 1080p</div><h3>Change the target</h3>
+<p class="t">The least expensive machine that meets the target appears first. The card still shows its components and the modelled frame rate for each game, so a buyer can check the recommendation.</p>
+<section class="demo"><span>Sample data for one PC, Challenge 1.1, at 1080p</span><h3>Change the target</h3>
 <div class="choices" id="fps"><button>60 FPS</button><button>144 FPS</button><button>240 FPS</button></div>
 <div id="games"></div><p id="summary" aria-live="polite"></p><small>These example values come from the design prototype. They are not hardware benchmarks.</small></section>
-<h2>Show what a higher budget buys</h2><p>I plotted each PC by price and frame rate. A horizontal line marks the player’s target. The leftmost point above it is the least expensive suitable option.</p><figure><a href="assets/work/manguarvutid/sky.webp" target="_blank"><img loading="lazy" src="assets/work/manguarvutid/sky.webp" alt="Price runs left to right and performance increases vertically"></a><figcaption>Price runs left to right and performance increases vertically · Open full size ↗</figcaption></figure>
-<h2>Where the chart stops working</h2><p>Frame rate gives gaming PCs a common comparison axis. Accessories don’t share it, so I kept a filtered list for those. Experienced buyers can also configure a build and see compatibility constraints.</p><figure><a href="assets/work/manguarvutid/conf.webp" target="_blank"><img loading="lazy" src="assets/work/manguarvutid/conf.webp" alt="Component selection for experienced buyers"></a><figcaption>Component selection for experienced buyers · Open full size ↗</figcaption></figure>
-<h2>How I’d test the hypothesis</h2><p>The working theme uses sample data. No buyer testing has taken place. I’d first ask five people to choose a PC for their game within a budget and explain why it qualifies.</p><p>Then I’d compare the picker and catalogue on real traffic. My primary measure would be the proportion of visits reaching a product page. I’d also track add-to-cart rate and whether shoppers purchase the first recommendation.</p><a href="lobby.html" class="nextcase">Next case &nbsp; / &nbsp; Lobby ↗</a></main><footer id="contact"><div><div class="available"><i></i> Available for work</div><h2>Let’s talk<span>.</span></h2>
-<div class="links"><a href="mailto:andruve09s@gmail.com">andruve09s@gmail.com</a><button id="copy">Copy email</button><a href="https://www.linkedin.com/in/andrii-shnayder-a15bb8440/">LinkedIn ↗</a></div>
-<div class="bottom">© Andrii Shnayder <a href="#top">Back to top ↑</a></div></div></footer>
+<h2>Show what a higher budget buys</h2>
+<p class="t">I plotted each PC by price and frame rate. A horizontal line marks the player’s target. The leftmost point above it is the least expensive suitable option.</p>
+<figure><a href="assets/work/manguarvutid/sky.webp" target="_blank"><img loading="lazy" src="assets/work/manguarvutid/sky.webp" alt="A chart of gaming PCs with price from left to right and frame rate from bottom to top"></a><figcaption>Every PC by price and frame rate. The line is the player’s target</figcaption></figure>
+<h2>Where the chart stops working</h2>
+<p class="t">Frame rate gives gaming PCs a common comparison axis. Accessories don’t share it, so I kept a filtered list for those. Experienced buyers can also configure a build and see compatibility constraints.</p>
+<figure><a href="assets/work/manguarvutid/conf.webp" target="_blank"><img loading="lazy" src="assets/work/manguarvutid/conf.webp" alt="The configurator with a list of processors"></a><figcaption>The configurator, for people who know their parts</figcaption></figure>
+<h2>How I’d test the hypothesis</h2>
+<p class="t">The working theme uses sample data. No buyer testing has taken place. I’d first ask five people to choose a PC for their game within a budget and explain why it qualifies.</p>
+<p class="t">Then I’d compare the picker and catalogue on real traffic. My primary measure would be the proportion of visits reaching a product page. I’d also track add-to-cart rate and whether shoppers purchase the first recommendation.</p>
+<div class="next"><span>Next case</span><a class="lnk" href="lobby.html">Lobby</a></div></main>
+<footer id="contact"><div><h2>Let’s talk</h2><p>I’m open to product design roles in Tallinn or on a remote team.</p>
+<div class="acts"><a class="btn" href="mailto:andruve09s@gmail.com">Email me</a><button class="lnk plain" id="copy">Copy address</button><a class="lnk ext" href="https://www.linkedin.com/in/andrii-shnayder-a15bb8440/" target="_blank" rel="noopener">LinkedIn</a><a class="lnk" href="Andrii-Shnayder-CV.pdf" download>Download CV</a></div>
+<div class="bottom"><span>© Andrii Shnayder</span><a href="#top">Back to top</a></div></div></footer>
 </body></html>
