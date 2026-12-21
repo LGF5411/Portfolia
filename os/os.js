@@ -349,8 +349,9 @@
         f.addEventListener('load', function () { setTimeout(done, 250); });
         body.appendChild(f);
         w.onSky = function () { f.src = lobbyUrl(); };
-        saarSay('lobby', 'mic', 'Lobby is open', 'Kristjan, Den and Maria are in “Match”', 12e3);
-      }
+        setTimeout(function () { if (!w.closed) saarTell('mic', { apps: ['Lobby'], muted: false }); }, 1200);      // Saar's own «Call» scene takes it from here
+      },
+      onClose: function () { saarTell('mic', { apps: [], muted: null }); }
     });
   }
 
@@ -484,7 +485,7 @@
     openUrl(ME.cv, from);
   }
   function copy(text, msg) {
-    var ok = function () { note(msg || 'Copied'); };
+    var ok = function () { if (!saarTell('clip', { text: text })) note(msg || 'Copied'); };
     try { navigator.clipboard.writeText(text).then(ok, function () { note(text); }); } catch (e) { note(text); }
   }
   var noteT = 0;
@@ -495,13 +496,26 @@
     clearTimeout(noteT); noteT = setTimeout(function () { n.classList.remove('on'); }, 2200);
   }
 
-  // A mini window asked for by Saar (Claude, a website from its dock). Websites can't be shown inside another page here.
+  // A mini window asked for by Saar (Claude, a search, a website from its dock). Websites can't be shown inside another page here,
+  // so the window says what it is on Windows, shows the text Saar has typed in, and opens the real address in a new tab.
   function openMini(d) {
-    var isClaude = d.id === 'claude';
     openWin('mini', {
-      title: d.name || 'Mini window', sub: 'Saar mini window', cls: 'mini', w: 420, h: 380, minW: 320, minH: 260, dock: 'saar',
-      build: function (body, w) { w.fill = function (x) { body.innerHTML = '<div class="mini-in"><div><div class="ico">' + (isClaude ? '<img src="media/icons/saar-64.png" alt="" style="width:30px;height:30px;border-radius:8px">' : ic('i-globe', 26)) + '</div><h3>' + esc(x.name || 'Mini window') + '</h3><p>' + (isClaude ? 'In the Windows app this is claude.ai in Saar’s own rounded window, signed in with my subscription — no API key. The pixel bug sits on its edge and watches the cursor.' : 'In the Windows app Saar keeps this site in its own small window, signed in once. Websites can’t be shown inside this portfolio page.') + '</p><span class="url">' + ic('i-lock', 14) + esc((x.url || '').replace(/^https:\/\//, '').replace(/\/$/, '')) + '</span></div></div>'; }; w.fill(d); },
-      again: function (w) { w.fill(d); }
+      title: d.name || 'Mini window', sub: 'Saar mini window', cls: 'mini', w: 440, h: 430, minW: 320, minH: 300, dock: 'saar',
+      build: function (body, w) {
+        w.fill = function (x) {
+          var claude = x.id === 'claude', typed = '';
+          try { typed = new URL(x.url).searchParams.get(x.id === 'gtranslate' ? 'text' : 'q') || ''; } catch (e) { /* no address */ }
+          w.app = x.id;
+          w.el.querySelector('.bar .t b').textContent = x.name || 'Mini window';
+          body.innerHTML = '<div class="mini-in"><div><div class="ico">' + (claude ? '<img src="media/icons/saar-64.png" alt="" style="width:30px;height:30px;border-radius:8px">' : ic('i-globe', 26)) + '</div><h3>' + esc(x.name || 'Mini window') + '</h3>' +
+            '<p>' + (claude ? 'On Windows this is claude.ai in Saar’s own rounded window, signed in with my subscription.' : 'On Windows Saar keeps this site in its own small window, signed in once.') + '</p>' +
+            (typed ? '<div class="typed"><small>' + ic('i-type', 13) + 'Typed in for you — you press send</small><span>' + esc(typed) + '</span></div>' : '') +
+            '<a class="url" href="' + esc(x.url || '#') + '" target="_blank" rel="noopener">' + ic('i-ext', 14) + esc((x.url || '').replace(/^https:\/\//, '').replace(/[?#].*$/, '').replace(/\/$/, '')) + '</a></div></div>';
+        };
+        w.fill(d);
+      },
+      again: function (w) { w.fill(d); },
+      onClose: function () { saarTell('mini', { id: null, title: null, full: false }); }
     });
   }
 
@@ -520,12 +534,21 @@
       if (!d) return;
       d.addEventListener('mousemove', function (e) { if (!inRect(e.clientX, e.clientY, 8)) live(false); });
       d.addEventListener('mouseleave', function () { live(false); });
-      setTimeout(function () { saarSay('hello', 'info', 'Hi, I’m Saar', 'Andrii’s island · click me', 14e3); }, 2600);
+      setTimeout(function () { if (!SA.told) saarSay('intro', 'info', 'Hi, I’m Saar', 'Andrii’s island · click me', 14e3); }, 2600);
     });
     window.addEventListener('message', function (e) {
       if (!SA.f || e.source !== SA.f.contentWindow || !e.data) return;
       if (e.data.saar === 'hit') { SA.rect = e.data.rect; SA.mode = e.data.mode; }
-      else if (e.data.saar === 'mini') { if (!isPhone()) openMini(e.data); }
+      else if (e.data.saar === 'do') saarDo(e.data.cmd, e.data.args || {});
+    });
+    // The island hears what happens on the desktop, as it does on Windows: copied text and the downloaded CV.
+    document.addEventListener('copy', function (e) {
+      var el = e.target, t = el && /^(INPUT|TEXTAREA)$/.test(el.tagName) ? el.value.slice(el.selectionStart, el.selectionEnd) : String(getSelection());
+      if (t.trim()) saarTell('clip', { text: t });
+    });
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[download]');
+      if (a) setTimeout(function () { var name = a.getAttribute('href').split('/').pop(); saarTell('download-done', { id: 'cv', name: name, path: 'C:\\Users\\you\\Downloads\\' + name, size: 52852 }); }, 900);
     });
     document.addEventListener('mousemove', function (e) {
       if (isPhone() || !SA.rect) return;
@@ -539,10 +562,39 @@
     var w = saarWin();
     try { if (w && typeof w.notify === 'function') w.notify(key, icon, title, text, ttl || 30e3); } catch (e) { /* island not ready */ }
   }
-  function saarOpen() {
+  function greeted(w) { SA.told = true; if (typeof w.saarDrop === 'function') w.saarDrop('intro'); }      // the greeting gives way to anything real
+  // An event for the island, named as Windows names it (Saar's own listen()). True — the island is there to show it.
+  function saarTell(name, data) {
+    var w = saarWin();
+    try { if (!isPhone() && w && typeof w.saarEmit === 'function') { greeted(w); w.saarEmit(name, data); return SA.mode === 'compact'; } } catch (e) { /* island not ready */ }
+    return false;
+  }
+  // What the island asks Windows for (its invoke()), the desktop does.
+  function saarDo(cmd, a) {
+    if (isPhone()) return;
+    var mini = WM.map.mini;
+    if (cmd === 'mini_toggle' && mini && mini.app === a.id) closeWin(mini);
+    else if (cmd === 'mini_toggle' || cmd === 'mini_open') openMini({ id: a.id, name: a.title, url: a.url });
+    else if (cmd === 'claude_with_clip') openMini({ id: 'claude', name: 'Claude', url: 'https://claude.ai/new' });
+    else if (cmd === 'mini_close') { if (mini) closeWin(mini); }
+    else if (cmd === 'copy_text') { try { navigator.clipboard.writeText(a.text).catch(function () { }); } catch (e) { /* no clipboard here */ } }
+    else if (cmd === 'launch_app') {
+      var p = String(a.path || '');
+      if (/^https?:/.test(p)) window.open(p, '_blank', 'noopener');
+      else if (/-CV\.pdf$/.test(p)) openCv();
+      else note('On Windows this opens ' + (/^ms-settings/.test(p) ? 'Windows settings' : p.split(/[\\/]/).pop().replace(/^demo\d+$/, 'the app')));
+    }
+    else if (cmd === 'shelf_reveal') note('On Windows this opens the folder');
+  }
+  function saarOpen(page) {
     if (isPhone()) return phoneProject('saar');
     var w = saarWin();
-    try { if (w && w.setMode) { w.setMode('open'); live(true); } } catch (e) { /* ignore */ }
+    try {
+      if (!w || !w.setMode) return;
+      greeted(w);
+      if (page && typeof w.go === 'function') w.go(page);
+      w.setMode('open'); live(true);
+    } catch (e) { /* ignore */ }
   }
 
   // ---------------- desktop ----------------
@@ -590,8 +642,8 @@
 
   // ---------------- tour ----------------
   var STEPS = [
-    { t: 'Saar, my island for Windows', p: 'It’s the real one, live at the top of this screen. Hover it or click it: music with lyrics, weather in Tallinn, PC load, timers.', go: function () { saarOpen(); } },
-    { t: 'Lobby, a voice app for friends who game', p: 'The real interface with sample friends and a server. Try the chats, the voice room and the Terrarium.', go: function () { collapseSaar(); openLobby(); } },
+    { t: 'Saar, my island for Windows', p: 'It’s the real one, live at the top of this screen. Type “timer 10” or “15% of 2400” in its search line. Then copy any text on the desktop and see what it offers.', go: function () { saarOpen('home'); } },
+    { t: 'Lobby, a voice app for friends who game', p: 'The real interface with sample friends and a server. Try the chats, the voice room and the Terrarium — and watch Saar notice the call.', go: function () { collapseSaar(); openLobby(); } },
     { t: 'Solby, my browser', p: 'The frame is today’s sky. My web prototypes open inside it — try a tile, or the Guard test with a fake Steam address.', go: function () { solbyWin(); } },
     { t: 'Every project has a folder', p: 'The question, what I decided, what I took back and what I’d test next. Start with Lobby.', go: function () { openWork('lobby'); } },
     { t: 'Thanks for looking around', p: ME.open + '. ' + ME.place + ', office or remote.', go: function () { }, end: true }
@@ -736,7 +788,8 @@
     window.addEventListener('resize', decideMode);
     saarMount();
     dockState();
-    if (q.get('open')) setTimeout(function () { route(q.get('open')); }, 400);
+    var to = q.get('open') || ({ '#work': 'work', '#about': 'about' })[location.hash];      // the case pages link to index.html#work and #about
+    if (to) setTimeout(function () { route(to); }, 400);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

@@ -7,7 +7,7 @@ window.OS_CONTENT = (function () {
     name: 'Andrii Shnayder',
     role: 'Product designer',
     place: 'Tallinn, Estonia',
-    open: 'Open to junior roles & internships',
+    open: 'Open to product design roles',
     email: 'andruve09s@gmail.com',
     linkedin: 'https://www.linkedin.com/in/andrii-shnayder-a15bb8440/',
     cv: 'Andrii-Shnayder-CV.pdf',
@@ -16,7 +16,7 @@ window.OS_CONTENT = (function () {
     bio: [
       'My friends and I wanted to hear the same music during game nights. I started designing Lobby so we could try different ways of sharing a queue, joining calls and getting a few seconds of quiet.',
       'I work in Figma, prototype in HTML, CSS and JavaScript, and build Shopify themes. I use Claude for coding support. I make the decisions about the flows, interface and scope.',
-      'I’m looking for a junior product design role or internship in Tallinn or on a remote team.'
+      'I’m looking for a product design role in Tallinn or on a remote team.'
     ],
     tools: [['i-type', 'Figma', 'flows, UI, prototypes'], ['i-monitor', 'HTML, CSS, JavaScript', 'working prototypes'], ['i-tag', 'Shopify', 'themes for real stores'], ['i-chip', 'Claude', 'coding support']],
     langs: [['English', 'work'], ['Estonian', 'fluent'], ['Ukrainian', 'native'], ['Russian', 'native']]
@@ -35,21 +35,23 @@ window.OS_CONTENT = (function () {
         ['What I can verify', 'A working group call and a first test group of friends. Open question: first-time guests. My next test would ask someone outside the group to join and explain exactly when others can hear them.']
       ],
       actions: [['app', 'Open Lobby', 'f-lobby', 'lobby'], ['case', 'Read the case study', 'i-book', 'lobby.html'], ['site', 'lobby-voice.online', 'i-ext', 'https://lobby-voice.online/']],
-      media: [['video', W + 'lobby/x-call.mp4', 'assets/en-pc-1.webp', 'A call in the working interface'], ['img', 'assets/en-pc-1.webp', '', 'Group call with the shared queue'], ['img', 'assets/en-pc-2.webp', '', 'The music queue next to the call'], ['img', 'assets/en-pc-13.webp', '', 'Desktop app'], ['img', 'assets/en-phone-2.webp', '', 'Phone'], ['img', 'assets/en-phone-6.webp', '', 'Phone']]
+      media: [['video', W + 'lobby/x-call.mp4', 'assets/en-pc-1.webp', 'A call in the working interface'], ['img', 'assets/en-pc-1.webp', '', 'Group call with the shared queue'], ['img', 'assets/en-pc-2.webp', '', 'The same call at night'], ['img', 'assets/en-pc-13.webp', '', 'The music queue next to the call'], ['img', 'assets/en-phone-2.webp', '', 'Phone'], ['img', 'assets/en-phone-6.webp', '', 'Phone']]
     },
     {
       id: 'saar', name: 'Saar', kind: 'An island for my Windows PC', color: '#16161a', tab: '#ffb340', thumb: 'media/shots/saar-home.webp', app: 'saar',
       q: 'Can the top of the screen be useful without getting in the way?',
-      status: 'Personal tool · Windows · v0.21 · I use it every day', role: 'Concept, interaction design, UI and daily testing on my own PC', dev: 'Built with AI-assisted coding using Claude',
-      lead: 'I liked the idea of the phone’s dynamic island, but on a PC it doesn’t exist. Saar is a small capsule at the top of my screen that shows what is happening now — music, timers, a recording — and opens into a big, calm card when I need more.',
+      status: 'Personal tool · Windows · v0.31 · I use it every day', role: 'Concept, interaction design, UI and daily testing on my own PC', dev: 'Built with AI-assisted coding using Claude',
+      lead: 'I liked the idea of the phone’s dynamic island, but on a PC it doesn’t exist. Saar is a small capsule at the top of my screen that shows what is happening now — music, a timer, a call, a download — and opens into a big, calm card when I need more.',
       sections: [
         ['Peek, don’t launch', 'A click on the capsule only opens the card. Apps start from a separate Player button, so a careless click never steals focus from the game or the file I’m working on.'],
-        ['Small until it matters', 'The closed capsule shows only what is happening now, with progress running along its outline. Urgent things — a finished timer, a hot graphics card — float up by themselves. Everything else waits on Home.'],
-        ['Liquid on purpose', 'Shapes merge and split like drops. With music, the edge of the capsule dances to the real sound level. In a full-screen game it turns into a thin load line that clicks pass through.'],
+        ['Small until it matters', 'The closed capsule shows only what is happening now. Urgent things — a finished timer, a hot graphics card — float up by themselves. Everything else waits inside.'],
+        ['Twelve tabs became five', 'Every feature had its own tab. By version 0.29 there were twelve, the menu felt overloaded and the value was hard to see. I regrouped them by what I’m doing — Home, Screen, Pocket, Notes, System. No page was lost.'],
+        ['Buttons for what I just copied', 'Copy a text, a price, a colour or a link and a drop separates from the capsule with two or three buttons for exactly that. If I ignore it, it’s gone in five seconds. On a computer, copy any text here to try it.'],
+        ['A game moved the bar', 'In a full-screen game Saar turns into a thin line with FPS and load. In the centre it covered the menu of Counter-Strike 2, so now it sits top right, where most games leave space — and each game can keep its own place.'],
         ['What I’d test next', 'I use Saar every day and fix what annoys me. Next I’d give it to three friends who game and watch which tabs they never open.']
       ],
       actions: [['island', 'Try it — it’s at the top of this screen', 'i-arrow', 'saar']],
-      media: [['img', 'media/shots/saar-music.webp', '', 'Music with lyrics in time'], ['img', 'media/shots/saar-home.webp', '', 'Home: search, weather, PC load, mouse battery'], ['img', 'media/shots/saar-weather.webp', '', 'Weather'], ['img', 'media/shots/saar-pc.webp', '', 'PC load and disks']]
+      media: [['img', 'media/shots/saar-home.webp', '', 'Home: search, weather, PC load, the day so far'], ['img', 'media/shots/saar-tabs.webp', '', 'Before and after: twelve tabs, then five'], ['img', 'media/shots/saar-drop.webp', '', 'What I copied decides the buttons'], ['img', 'media/shots/saar-scenes.webp', '', 'Scenes: what Saar does by itself'], ['img', 'media/shots/saar-today.webp', '', 'The day in numbers, counted only on the PC'], ['img', 'media/shots/saar-music.webp', '', 'Music with lyrics in time']]
     },
     {
       id: 'solby', name: 'Solby', kind: 'A calm browser that follows the sun', color: '#e2574c', tab: '#ffc46b', thumb: 'media/shots/solby-today.webp', app: 'solby',

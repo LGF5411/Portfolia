@@ -65,4 +65,11 @@ if(el('speak')){
  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
  window.addEventListener('pagehide',stop);paint()
 }
+// Opened from the desktop (in Solby's window): «Work», «About» and the name bring up the desktop's own windows, not a desktop inside a desktop.
+let desk=null
+try{if(parent!==window&&parent.OS)desk=parent.OS}catch{}
+if(desk)document.addEventListener('click',e=>{
+ const a=e.target.closest('a[href^="index.html"]')
+ if(a){e.preventDefault();parent.focus();desk.open(a.hash==='#about'?'about':'work')}
+})
 })()

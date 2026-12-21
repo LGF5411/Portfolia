@@ -1,20 +1,47 @@
 // Saar — логика островка.
-// Правила: клик по свёрнутому островку только раскрывает карточку («заглянуть»),
+// Правила: клик по свёрнутому островку только раскрывает карточку (“заглянуть”),
 // программа открывается отдельной кнопкой; задачи лежат стопкой, срочное всплывает само.
 
 const T = window.__TAURI__;
-const invoke = T ? T.core.invoke : async () => null;
-const listen = T ? T.event.listen : async () => {};
+const invoke = T ? T.core.invoke : async (cmd, args) => {      // portfolio: the desktop around the island plays Windows
+  if (cmd !== 'note') { try { parent.postMessage({ saar: 'do', cmd, args: args || null }, '*'); } catch {} }
+  if (cmd === 'mic_toggle') return !S.mic.muted;
+  if (cmd === 'perf_access') return { access: 'ok', tool: true };
+  if (cmd === 'quick_hotkey') return true;
+  if (cmd === 'update_check') setTimeout(() => emitDemo('update', { state: 'latest' }), 900);
+  return null;
+};
+// В браузере (просмотр без Tauri) события можно прислать руками: emitDemo('kbd', {...}).
+const demoHandlers = {};
+const listen = T ? T.event.listen : async (name, fn) => { (demoHandlers[name] = demoHandlers[name] || []).push(fn); };
+const emitDemo = (name, payload) => (demoHandlers[name] || []).forEach((fn) => fn({ payload }));
+window.saarEmit = emitDemo;      // portfolio: the desktop sends events the way Windows does (copied text, a closed mini window)
+window.saarDrop = (key) => { const n = S.notices.find((x) => x.key === key); if (!n) return; S.notices = S.notices.filter((x) => x !== n); if (S.current === n.id) S.current = null; };
 const $ = (s, r = document) => r.querySelector(s);
 const island = $('#island'), compact = $('#compact'), card = $('#card');
-const ring = $('#ring rect'), bubble = $('#bubble'), buddy = $('#buddy');
-const goo = $('#goo'), twins = [[island, $('#g-island')], [bubble, $('#g-bubble')], [buddy, $('#g-buddy')]];
+const ring = $('#ring rect'), bubble = $('#bubble'), buddy = $('#buddy'), droplet = $('#drop');
+const goo = $('#goo'), twins = [[island, $('#g-island')], [bubble, $('#g-bubble')], [buddy, $('#g-buddy')], [droplet, $('#g-drop')]];
 
 const WIN_W = 760;      // ширина окна из tauri.conf.json — менять вместе
+const WIN_H = 740;      // высота окна оттуда же
 const TOP = 8;          // отступ капсулы от края экрана (--top в style.css)
 const CARD_W = 680;
-const NAV = [['home', 'grid', 'Home'], ['screen', 'crop', 'Screen'], ['clip', 'clip', 'Clipboard'], ['shelf', 'tray', 'Shelf'], ['note', 'edit', 'Note'], ['text', 'text', 'Text'], ['ai', 'spark', 'AI'], ['weather', 'cloud', 'Weather'], ['pc', 'cpu', 'PC'], ['control', 'sliders', 'Controls'], ['game', 'gamepad', 'Game'], ['settings', 'gear', 'Settings']];
-const WIDTH = { idle: 178, idleWeather: 226, timer: 272, alarm: 304, media: 316, system: 292, mini: 262, notice: 316, rec: 252 };
+// Карточка не ниже окна: снизу остаётся 32 px под тень (иначе край окна режет её прямоугольником),
+// а длинная страница прокручивается внутри — вкладки и низ с “Свернуть” всегда видны (fitCard).
+const CARD_MAX = WIN_H - TOP - 32;
+// Пять вкладок по делам, а не двенадцать по функциям (его “меню перегружено”, 21.12); “Настройки” — шестерёнка.
+// Внутри вкладки — подвкладки, страницы прежние. Вкладка открывает свою первую страницу.
+const GROUPS = [
+  ['home', 'home', 'Home', [['home', 'grid', 'Overview'], ['weather', 'cloud', 'Weather'], ['day', 'chart', 'Today'], ['ai', 'spark', 'AI']]],
+  ['screen', 'crop', 'Screen', [['screen', 'crop', 'Snip and record'], ['text', 'text', 'Text']]],
+  ['pocket', 'pocket', 'Pocket', [['clip', 'clip', 'Clipboard'], ['shelf', 'tray', 'Shelf']]],
+  ['note', 'edit', 'Notes', [['note', 'edit', 'Notes']]],
+  ['sys', 'cpu', 'System', [['pc', 'cpu', 'PC'], ['control', 'sliders', 'Controls'], ['game', 'gamepad', 'Game'], ['scenes', 'wand', 'Scenes']]],
+];
+// Страницы без своей подвкладки подсвечивают ту, из которой в них попадают.
+const PAGE_AS = { city: 'weather', add: 'home', qr: 'clip', fresh: 'clip' };
+const groupOf = (page) => GROUPS.find((g) => g[3].some((x) => x[0] === (PAGE_AS[page] || page))) || null;
+const WIDTH = { idle: 178, idleWeather: 226, timer: 272, alarm: 304, media: 316, system: 292, mini: 262, notice: 316, rec: 252, dl: 316, call: 132 };
 const PRESETS = [5, 10, 15, 25, 45, 60];
 const CLAUDE = { id: 'claude', url: 'https://claude.ai/new', name: 'Claude' };
 // Сервисы, которые удобно держать в мини-окне (предлагаются при добавлении в док).
@@ -44,29 +71,57 @@ const S = {
   rec: null, recAudio: store.get('recAudio', true), recLast: null, recBusy: false,   // запись экрана
   mode: 'compact',   // hidden · compact · open
   kind: 'idle',      // что показано в капсуле: idle · timer · alarm · media · system · mini · notice
-  page: null,        // страница карточки: null (текущая задача или «дом») · home · new · weather · pc · add · city
+  page: null,        // страница карточки: null (текущая задача или “дом”) · home · new · weather · pc · add · city
   timers: store.get('timers', []),
   notices: [],       // важные сообщения (дождь, перегрев): висят, пока не закроешь или не истекут
   media: null, art: null,
   current: null,     // id задачи сверху стопки
   newMin: 15,
   toast: null,       // короткое системное событие в свёрнутом виде
+  drop: null, dropHover: null,   // капля с действиями рядом с капсулой: скопировал, снял экран, скачал
+  qr: null, qrCopied: false,     // QR code ссылки из капли (страница “qr”)
   audio: null, power: null,
   mini: { id: null, title: null, full: false },   // открытое мини-окно (Claude или сервис из дока)
   dock: store.get('dock', []),                    // закреплённые: {type:'app',path,name,icon} | {type:'web',id,url,name}
-  running: null,     // открытые сейчас программы (для страницы «Закрепить»)
+  running: null,     // открытые сейчас программы (для страницы “Закрепить”)
   city: store.get('city', null),                  // {name, lat, lon}
   weather: null,     // {stamp, t, feels, code, day, wind, hours[], days[], rainIn}
   cityError: '',
   stats: null, cpuHist: [], gpuHist: [],
   clips: [],         // история буфера обмена: только в памяти, после перезапуска пусто
   copied: -1,        // какой элемент истории только что скопирован
-  mic: { app: null, muted: null },
+  mic: { app: null, apps: [], muted: null },      // кто держит микрофон: главная программа и все
   note: store.get('note', ''), rates: store.get('rates', null), ratesAt: store.get('ratesAt', 0), calc: null, ai: store.get('ai', 'duck'), aiq: store.get('aiq', ''), aiOut: store.get('aiOut', 'mini'),
   reminders: store.get('reminders', []), remError: false,
   gameOn: store.get('game', true), game: false, perf: false, perfFail: false, procs: null,
+  // Строка в игре: где (своё место для игры важнее общего), сколько показывать, счётчик кадров и его разрешение.
+  barSide: store.get('barSide', 'right'), barSides: store.get('barSides', {}), barMode: store.get('barMode', 'standard'),
+  gameExe: store.get('lastGame', ''), fps: null, ping: null, fpsOn: store.get('fpsOn', true), pmAccess: null, pmTool: true, pmBusy: false, pmMsg: '',
   auto: null, version: '',
+  upd: { state: 'idle' }, updSeen: store.get('updSeen', ''), updLater: false,   // обновление: состояние проверки и скачивания
   clipQuery: '', text: store.get('text', ''), textDone: '', confirm: null,
+  apps: null, appsAt: 0, appUse: store.get('appUse', {}), quick: null, quickTr: null, quickHot: null,   // быстрая строка
+  tips: store.get('tips', true), tip: null, tipCopied: null, homeCur: store.get('homeCur', null),     // умный буфер
+  trKey: store.get('trKey', true), trHot: null,     // перевод с экрана по Ctrl+Alt+T: включён ли и свободна ли клавиша
+  // Утро, вечер и “День в цифрах”: сегодня (от Saar раз в 30 с), последние дни, включено ли и во сколько итоги.
+  day: null, days: null, dayOff: false, helloShown: '', eveShown: '',
+  helloOn: store.get('helloOn', true), eveOn: store.get('eveOn', true), eveAt: store.get('eveAt', 21),
+  // Индикаторы: язык ввода, идущие загрузки браузера, мониторы с яркостью по кабелю (DDC/CI).
+  kbd: null, dls: [], screens: null,
+  // Сообщения мессенджеров (уведомления Windows): включено ли, что ответил Windows, последние — только в памяти.
+  msgOn: store.get('msgOn', false), msgAccess: '', msgs: [], msgMute: store.get('msgMute', []),
+  // Перерывы: жучок мягко зовёт размяться после стольких минут за компьютером без перерыва.
+  breakOn: store.get('breakOn', true), breakEvery: store.get('breakEvery', 60),
+  // Сценарии (0.31): что Saar делает сам — игра, вечер, фокус, созвон; включено каждое отдельно.
+  sc: { game: true, evening: true, focus: true, call: true, ...store.get('scenes', {}) },
+  gameClose: store.get('gameClose', {}),   // что закрывать при запуске игры: { 'cs2.exe': ['chrome.exe', …] }
+  gamePower: store.get('gamePower', false), gameSess: store.get('gameSess', null), gameBack: null,   // высокая производительность на время игры; идущая игра (переживает перезапуск Saar); что вернуть
+  eveBri: store.get('eveBri', 40), eveFrom: store.get('eveFrom', 'sun'), eve: store.get('eve', null),   // вечер: до какой яркости, с какого часа; что было днём
+  callApp: '', micAt: 0, callAt: 0, callSkip: store.get('callSkip', []),         // созвон: чья программа и с какого времени (от 4 с)
+  quietErr: '',                             // “Не беспокоить” в Windows на время фокуса: почему не включилось
+  hold: '', held: 0,                        // почему сообщения сейчас ждут и сколько пришло
+  hintsOn: store.get('hintsOn', true), hint: null, used: store.get('used', {}), hintsSeen: store.get('hintsSeen', []),   // подсказки жучка
+  fresh: null,                              // только что скопировал или снял экран — карточка откроется на этом
 };
 
 /* ---------- заметки и списки дел ---------- */
@@ -92,13 +147,13 @@ function today() {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 const deg = (t) => `${t > 0 ? '+' : t < 0 ? '−' : ''}${Math.abs(Math.round(t))}°`;
-const speed = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB/s` : `${Math.round(b / 1024)} KB/s`);
+const speed = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB/s` : `${Math.round(b / 1024)} KB/s`);
 const saveTimers = () => store.set('timers', S.timers);
 const leftOf = (t) => (t.done ? 0 : t.end ? t.end - Date.now() : t.left);
 const eq = (on, big) => `<span class="eq ${on ? '' : 'off'} ${big ? 'big' : ''}"><i></i><i></i><i></i><i></i><i></i></span>`;
 const favicon = (url) => { try { return `https://www.google.com/s2/favicons?domain=${new URL(url).hostname}&sz=64`; } catch { return ''; } };
 
-/* ---------- погода ---------- */
+/* ---------- weather ---------- */
 // Коды погоды WMO → значок и слова.
 function sky(code, day = 1) {
   if (code === 0) return [day ? 'sun' : 'moon', 'clear'];
@@ -123,8 +178,8 @@ async function loadWeather() {
   weatherBusy = true;
   try {
     if (!T && !window.__saarSample) {   // portfolio: live weather for Tallinn
-      S.city = { name: 'Tallinn', lat: 59.437, lon: 24.7536 };
-    } else if (!T) {            // просмотр в браузере: пример
+      S.city = S.city && S.city.lat ? S.city : { name: 'Tallinn', lat: 59.437, lon: 24.7536 };
+    } else if (!T) {            // no connection: the sample
       S.city = S.city || { name: 'Tallinn' };
       S.weather = { stamp: Date.now(), t: -2, feels: -6, code: 71, day: 0, wind: 5, hum: 86, press: 1012, rise: '2026-12-18T09:15', set: '2026-12-18T15:20', uv: 0.4, rain: 2.6,
         hours: [-2, -2, -3, -3, -4, -4, -3, -2].map((t, i) => ({ h: (new Date().getHours() + i) % 24, t, code: i < 3 ? 71 : 3, pp: i < 3 ? 70 : 20, day: 0 })),
@@ -172,7 +227,7 @@ async function loadWeather() {
 /* ---------- устройства: куда идёт звук, заряд мыши Logitech ---------- */
 const outIcon = (name) => (/науш|headphone|headset|airpods|buds|гарнитур/i.test(name) ? 'headphones'
   : /hdmi|monitor|монитор|display|nvidia|amd high|tv\b|телевиз/i.test(name) ? 'monitor' : 'speaker');
-// «Speakers (Realtek(R) Audio)» → крупно «Динамики», мелко «Realtek(R) Audio».
+// “Speakers (Realtek(R) Audio)” → крупно “Динамики”, мелко “Realtek(R) Audio”.
 const outName = (name) => { const m = String(name || '').match(/^(.*?)\s*\((.+)\)\s*$/); return m && m[1] ? [m[1], m[2]] : [name || 'Device', '']; };
 function loadOuts() {
   if (isDemo || !T) { S.outs = S.outs || [{ id: 'a', name: 'Speakers (Realtek(R) Audio)', default: true }, { id: 'b', name: 'Headphones (PRO X Wireless)', default: false }, { id: 'c', name: 'VG27AQ (NVIDIA High Definition Audio)', default: false }]; render(); return; }
@@ -201,7 +256,7 @@ function devCard(d) {
       <div class="dev-sub">${periphStatus(d)}</div>
     </div>`;
 }
-// Строка на «Главной»: мышь и её заряд, нажатие — подробно в «Управлении».
+// Строка на “Главной”: мышь и её заряд, нажатие — подробно в “Управлении”.
 function devRow() {
   const d = S.periph && S.periph.devices[0];
   if (!d) return '';
@@ -214,7 +269,7 @@ listen('peripherals', (e) => {
   if (isDemo) return;
   const now = Date.now(), seen = {};
   scan.devices.forEach((d) => { seen[d.name] = true; S.periphLast[d.name] = { ...d, at: now }; });
-  // Мышь уснула и не ответила: показываем последнее значение с пометкой «спит», а не пустоту.
+  // Мышь уснула и не ответила: показываем последнее значение с пометкой “спит”, а не пустоту.
   const asleep = scan.receivers ? Object.values(S.periphLast).filter((d) => !seen[d.name] && now - d.at < 12 * 3600e3).map((d) => ({ ...d, stale: true })) : [];
   S.periph = { ...scan, devices: [...scan.devices, ...asleep] };
   watchPeriph(scan.devices);
@@ -239,7 +294,7 @@ function loadClean() {
 }
 function cleanHTML() {
   const c = S.clean;
-  const head = `<div class="sect">${icon('drive', 13)}Disks and space<span class="grow"></span><button class="cap small" data-a="open-uri" data-v="ms-settings:storagesense">${icon('gear', 14)}Clean-up Windows</button><button class="tab" data-a="clean-scan" aria-label="Recount" title="Recount">${icon('restart')}</button></div>`;
+  const head = `<div class="sect">${icon('drive', 13)}Disks and space<span class="grow"></span><button class="cap small" data-a="open-uri" data-v="ms-settings:storagesense">${icon('gear', 14)}Windows clean-up</button><button class="tab" data-a="clean-scan" aria-label="Recount" title="Recount">${icon('restart')}</button></div>`;
   if (!c) return `${head}<div class="hint pad">${icon('drive', 13)}counting space…</div>`;
   const disks = c.disks.map((d) => {
     const used = d.total ? 1 - d.free / d.total : 0, hot = used >= 0.9;
@@ -247,12 +302,12 @@ function cleanHTML() {
   }).join('');
   const ask = S.confirm;
   const row = (id, ic, title, sub, size) => `<div class="cl-row">${icon(ic, 18)}<span class="grow"><b>${title}</b><small>${sub}</small></span><button class="cap small ${ask === 'clean:' + id ? 'ask' : ''}" data-a="clean" data-v="${id}" ${size ? '' : 'disabled'}>${ask === 'clean:' + id ? 'Delete forever?' : 'Clear'}</button></div>`;
-  const bin = c.bin ? row('bin', 'trash', 'Recycle bin', c.bin[1] ? `${bytes(c.bin[0])} · ${c.bin[1]} pcs` : 'empty', c.bin[1] ? Math.max(1, c.bin[0]) : 0) : '';
+  const bin = c.bin ? row('bin', 'trash', 'Recycle bin', c.bin[1] ? `${bytes(c.bin[0])} · ${c.bin[1]} items` : 'empty', c.bin[1] ? Math.max(1, c.bin[0]) : 0) : '';
   return `${head}
     <div class="ctl-grid half">
       <div class="disks">${disks || `<div class="hint pad">${icon('info', 13)}no disks found</div>`}</div>
       <div class="cleans">
-        ${row('temp', 'clock', 'Temporary files', c.temp_files ? `${bytes(c.temp_bytes)} · ${c.temp_files} pcs older than a day` : 'nothing old', c.temp_bytes)}
+        ${row('temp', 'clock', 'Temporary files', c.temp_files ? `${bytes(c.temp_bytes)} · ${c.temp_files} files older than a day` : 'nothing old', c.temp_bytes)}
         ${bin}
         ${S.cleanMsg ? `<div class="hint">${icon('check', 13)}${esc(S.cleanMsg)}</div>` : ''}
       </div>
@@ -326,13 +381,15 @@ listen('clip-image', (e) => {
   if (!img || !img.id) return;
   S.clipImgs = [img, ...S.clipImgs.filter((x) => x.id !== img.id)].slice(0, 6);
   S.clipLast = 'image';
-  invoke('note', { text: `ui clip-image ${img.w}x${img.h}` });
+  invoke('note', { text: `ui clip-image ${img.w}x${img.h}${img.own ? ' own' : ''}` });
   render();
+  // Снимок экрана сделал сам Saar — подсказка перебила бы его результат. Свёрнутый островок — капля, раскрытая карточка — тихая подсказка.
+  if (!img.own) imageOffer(img);
 });
 
 /* ---------- полка файлов ---------- */
 // Полка хранит только пути: сами файлы остаются там, где лежали. С полки файл тянут в папку, Telegram или письмо —
-// Windows его копирует. Положить на полку: перетащить на островок или «Из буфера» после Ctrl+C в Проводнике.
+// Windows его копирует. Положить на полку: перетащить на островок или “Из буфера” после Ctrl+C в Проводнике.
 const SHELF_MAX = 60;
 const KINDS = [
   ['image', 'Picture', /^(jpe?g|png|gif|webp|bmp|heic|heif|avif|tiff?|svg|ico|psd|raw|cr2|nef|dng)$/],
@@ -350,9 +407,9 @@ function kindOfFile(f) {
   return k ? [k[0], k[1]] : ['file', ext ? ext.toUpperCase() : 'File'];
 }
 function bytes(n) {
-  if (!n) return '0 Б';
-  const u = ['Б', 'KB', 'MB', 'GB', 'TB'], i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024))), v = n / 1024 ** i;
-  return `${String(i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)).replace('.', ',')} ${u[i]}`;
+  if (!n) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'], i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024))), v = n / 1024 ** i;
+  return `${String(i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1))} ${u[i]}`;
 }
 const plural = (n, [one, few, many]) => (Math.abs(n) === 1 ? one : many);
 const files = (n) => `${n} ${plural(n, ['file', 'files', 'files'])}`;
@@ -373,7 +430,7 @@ async function shelfAdd(paths, from) {
   invoke('note', { text: `shelf add ${fresh.length}/${all.length} from=${from}` });
   if (!fresh.length) { shelfSay(all.length ? 'these files are already on the shelf' : 'no files in the clipboard — copy them in Explorer (Ctrl+C)', 'info'); return; }
   S.shelf = [...fresh.map((path) => ({ path, added: Date.now(), name: baseName(path) })), ...S.shelf].slice(0, SHELF_MAX);
-  saveShelf();
+  saveShelf(); used('shelf');
   shelfSay(`added ${files(fresh.length)}`, 'tray');
   await shelfRefresh(fresh);
 }
@@ -406,7 +463,7 @@ function pumpThumbs() {
     }).catch(() => {}).finally(() => { thumbBusy--; pumpThumbs(); });
   }
 }
-// Что тянуть или копировать: выбранные, если среди них этот файл; иначе один файл; «all» — выбранные или все.
+// Что тянуть или копировать: выбранные, если среди них этот файл; иначе один файл; “all” — выбранные или все.
 function shelfPaths(v) {
   const live = liveShelf(), picked = live.filter((f) => S.shelfSel.includes(f.path));
   if (v === 'every') return live.map((f) => f.path);
@@ -451,11 +508,11 @@ function pageShelf() {
     <div class="buttons"><span class="hint grow">${icon('info', 13)}Click — select several · double-click — open · files stay where they are</span>
       <button class="cap small ${ask ? 'ask' : ''}" data-a="shelf-clear">${icon('trash', 14)}${ask ? 'Clear the shelf for sure?' : 'Clear'}</button></div>`;
 }
-// Строка на «Главной»: нажал — полка, потянул — все файлы разом.
+// Строка на “Главной”: нажал — полка, потянул — все файлы разом.
 function shelfRow() {
   if (!S.shelf.length) return '';
   const strip = S.shelf.slice(0, 5).map((f) => `<span class="sr-th" data-thumb="${esc(f.path)}">${thumbHTML(f, 14)}</span>`).join('');
-  return `<button class="devrow shelfrow" data-a="page" data-v="shelf" data-drag="every" title="Press — open the shelf · drag — move all files">${icon('tray', 16)}<span class="grow">On the shelf ${files(S.shelf.length)}${liveShelf().length ? ' · ' + bytes(shelfSize()) : ''}</span><span class="sr-strip">${strip}</span></button>`;
+  return `<button class="devrow shelfrow" data-a="page" data-v="shelf" data-drag="every" title="Press — open the shelf · drag — move all files">${icon('tray', 16)}<span class="grow">On the shelf: ${files(S.shelf.length)}${liveShelf().length ? ' · ' + bytes(shelfSize()) : ''}</span><span class="sr-strip">${strip}</span></button>`;
 }
 // Тянем с полки наружу: после сдвига на 7 px отдаём перетаскивание Windows — дальше всё как в Проводнике.
 let shelfPress = null, shelfDragEnd = 0;
@@ -525,20 +582,23 @@ listen('tauri://drag-leave', () => fileDrag('leave', [], 'tauri'));
 listen('tauri://drag-drop', (e) => fileDrag('drop', (e.payload && e.payload.paths) || [], 'tauri'));
 
 /* ---------- быстрый расчёт в строке поиска ---------- */
-// «2400*0.15», «15% от 2400», «1200 + 20%», «100 usd в eur» — ответ появляется под строкой, Enter копирует его.
+// “2400*0.15”, “15% от 2400”, “1200 + 20%”, “100 usd в eur” — ответ появляется под строкой, Enter копирует его.
 const CUR = { usd: 'USD', '$': 'USD', доллар: 'USD', eur: 'EUR', '€': 'EUR', евро: 'EUR', uah: 'UAH', грн: 'UAH', гривн: 'UAH', pln: 'PLN', злот: 'PLN', gbp: 'GBP', фунт: 'GBP', rub: 'RUB', руб: 'RUB', kzt: 'KZT', тенге: 'KZT', chf: 'CHF', sek: 'SEK', nok: 'NOK', czk: 'CZK', try: 'TRY', лир: 'TRY', jpy: 'JPY', иен: 'JPY', cny: 'CNY', юан: 'CNY' };
 const curOf = (w) => { const k = w.toLowerCase(); return CUR[k] || CUR[Object.keys(CUR).find((c) => c.length > 2 && k.startsWith(c))] || (/^[a-z]{3}$/.test(k) && S.rates && S.rates[k.toUpperCase()] ? k.toUpperCase() : null); };
-const nice = (n) => { if (!isFinite(n) || Math.abs(n) >= 1e15) return null; const [i, f] = String(Math.round(n * 1e6) / 1e6).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ' ') + (f ? ',' + f : ''); };
+const nice = (n) => { if (!isFinite(n) || Math.abs(n) >= 1e15) return null; const [i, f] = String(Math.round(n * 1e6) / 1e6).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? '.' + f : ''); };
 function loadRates() {
   if (S.rates && Date.now() - (S.ratesAt || 0) < 12 * 3600e3) return;
   fetch('https://open.er-api.com/v6/latest/USD').then((r) => r.json()).then((j) => {
-    if (j && j.rates) { S.rates = j.rates; S.ratesAt = Date.now(); store.set('rates', S.rates); store.set('ratesAt', S.ratesAt); invoke('note', { text: 'rates ok ' + Object.keys(j.rates).length }); calcShow(); }
+    if (j && j.rates) {
+      S.rates = j.rates; S.ratesAt = Date.now(); store.set('rates', S.rates); store.set('ratesAt', S.ratesAt); invoke('note', { text: 'rates ok ' + Object.keys(j.rates).length }); calcShow();
+      if (S.tipWait) { const t = S.tipWait; S.tipWait = null; if (S.clips[0] === t) clipTip(t); }
+    }
   }).catch((e) => invoke('note', { text: 'rates error ' + e }));
 }
 function calcTry(raw) {
-  const t = raw.trim().toLowerCase().replace(/,/g, '.').replace(/[×x]/g, '*').replace(/÷|:/g, '/');
-  if (!t || !/\d/.test(t) || /^\d+\s*-\s*\d+$/.test(t)) return null;      // «2024-2025» — это поиск, а не вычитание
-  // Валюты: «100 usd в eur», «50 евро в грн»
+  const t = raw.trim().toLowerCase().replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/,/g, '.').replace(/[×x]/g, '*').replace(/÷|:/g, '/');
+  if (!t || !/\d/.test(t) || /^\d+\s*-\s*\d+$/.test(t)) return null;      // “2024-2025” — это поиск, а не вычитание
+  // Валюты: “100 usd в eur”, “50 евро в грн”
   let m = t.match(/^([\d.\s]+)\s*([a-zа-яё$€]+)\s+(?:в|to|in|=)\s+([a-zа-яё$€]+)$/);
   if (m) {
     const a = curOf(m[2]), b = curOf(m[3]), n = Number(m[1].replace(/\s/g, ''));
@@ -547,33 +607,314 @@ function calcTry(raw) {
     const v = (n / S.rates[a]) * S.rates[b];
     return isFinite(v) ? { text: `${nice(n)} ${a} = ${nice(Math.round(v * 100) / 100)} ${b}`, value: String(Math.round(v * 100) / 100) } : null;
   }
-  // «15% от 2400»
+  // “15% от 2400”
   let e = t.replace(/([\d.]+)\s*%\s*(?:от|of)\s*([\d.]+)/g, '($2*$1/100)');
-  // «1200 + 20%» — процент от левой части
+  // “1200 + 20%” — процент от левой части
   e = e.replace(/([\d.]+)\s*([+\-])\s*([\d.]+)\s*%/g, '($1*(1$2$3/100))').replace(/([\d.]+)\s*%/g, '($1/100)').replace(/\^/g, '**').replace(/\s+/g, '');
   if (!/^[\d.+\-*/()]+$/.test(e) || !/[+\-*/]/.test(e.slice(1))) return null;      // только цифры и знаки — и это не просто число
   try { const v = Function(`"use strict";return (${e})`)(); const out = typeof v === 'number' ? nice(v) : null; return out ? { text: `= ${out}`, value: String(Math.round(v * 1e6) / 1e6) } : null; } catch { return null; }
 }
-function calcShow() {
-  const el = $('#ask'), box = $('[data-b="calc"]'); if (!box) return;
-  S.calc = el ? calcTry(el.value) : null;
-  box.classList.toggle('on', !!S.calc);
-  box.querySelector('b').textContent = S.calc ? S.calc.text : '';
-  box.querySelector('span').textContent = S.calc && S.calc.value ? 'Enter — copy' : '';
-}
+function calcShow() { askShow(); }
 function calcCopy() {
   if (!S.calc || !S.calc.value) return false;
   ownCopy = S.calc.value; invoke('copy_text', { text: S.calc.value });
-  const box = $('[data-b="calc"]'); if (box) box.querySelector('span').textContent = 'copied';
+  const box = $('[data-b="calc"]'); if (box) box.querySelector(':scope > span').textContent = 'copied';
   return true;
 }
 
+/* ---------- быстрая строка и умный буфер ---------- */
+// Alt+Пробел открывает “Главную” с курсором в строке. Строка понимает таймер, напоминание, расчёт и валюты,
+// перевод, программы из “Пуска” и “claude …” (вопрос в чат Claude); остальное — поиск Google (Enter) или ИИ (Ctrl+Enter).
+// Умный буфер: скопировал сумму, цвет, пример или текст на чужом языке — островок тихо предлагает действие.
+// Сам текст никуда не уходит, пока не нажмёшь “Перевести”.
+const HOME_CUR = { Kiev: 'UAH', Kyiv: 'UAH', Tallinn: 'EUR', Riga: 'EUR', Vilnius: 'EUR', Helsinki: 'EUR', Berlin: 'EUR', Paris: 'EUR', Madrid: 'EUR', Rome: 'EUR', Vienna: 'EUR', Warsaw: 'PLN', Prague: 'CZK', London: 'GBP', Moscow: 'RUB', Almaty: 'KZT', Chisinau: 'MDL', Tbilisi: 'GEL' };
+const CUR_SIGN = { UAH: '₴', EUR: '€', USD: '$', PLN: 'zł', GBP: '£', RUB: '₽', CZK: 'Kč', KZT: '₸', JPY: '¥', MDL: 'L', GEL: '₾' };
+const MY_CURS = ['UAH', 'EUR', 'USD', 'PLN', 'GBP', 'CZK', 'KZT', 'RUB'];
+const homeCur = () => S.homeCur || HOME_CUR[(Intl.DateTimeFormat().resolvedOptions().timeZone || '').split('/').pop()] || 'USD';
+const durText = (min) => (min < 1 ? `${Math.round(min * 60)} s` : min < 60 ? `${nice(min)} min` : `${Math.floor(min / 60)} h${min % 60 ? ' ' + Math.round(min % 60) + ' min' : ''}`);
+const appPath = (a) => 'shell:AppsFolder\\' + a.id;
+
+// Программы из “Пуска”: список приходит из Windows, обновляется раз в 15 минут — когда открываешь строку.
+function loadApps(force) {
+  if (!T || (S.apps && !force && Date.now() - S.appsAt < 15 * 60e3)) return;
+  S.appsAt = Date.now();
+  invoke('start_apps').then((list) => { S.apps = (list || []).sort((a, b) => a.name.localeCompare(b.name)); askShow(); }).catch(() => {});
+}
+// Набрал “ыеуфь” в русской раскладке — это “steam”; и наоборот.
+const swapLayout = (q) => [...q].map((ch) => { let i = LAY_RU.indexOf(ch); if (i >= 0) return LAY_EN[i]; i = LAY_EN.indexOf(ch); return i >= 0 ? LAY_RU[i] : ch; }).join('');
+function appMatches(raw) {
+  const q = raw.trim().toLowerCase();
+  if (!S.apps || q.length < 2 || q.length > 40) return [];
+  const qs = [q, swapLayout(q)];
+  const score = (name) => {
+    const n = name.toLowerCase(); let best = 9;
+    qs.forEach((x) => {
+      if (n === x) best = 0;
+      else if (n.startsWith(x)) best = Math.min(best, 1);
+      else if (n.split(/[\s\-_.()]+/).some((w) => w.startsWith(x))) best = Math.min(best, 2);
+      else if (x.length >= 3 && n.includes(x)) best = Math.min(best, 3);
+    });
+    return best;
+  };
+  const used = (a) => S.appUse[a.id] || 0;
+  return S.apps.map((a) => ({ a, s: score(a.name) })).filter((m) => m.s < 9)
+    .sort((x, y) => x.s - y.s || used(y.a) - used(x.a) || x.a.name.length - y.a.name.length).slice(0, 4).map((m) => m.a);
+}
+function appIconHTML(a, size) {
+  const path = appPath(a);
+  if (T && !(path in S.thumbs)) { S.thumbs[path] = ''; thumbQueue.push(path); pumpThumbs(); }      // значок из “Пуска”
+  return `<span class="qi" data-thumb="${esc(path)}" style="--s:${size}px">${S.thumbs[path] ? `<img src="${S.thumbs[path]}" alt="">` : icon('open', size)}</span>`;
+}
+function launchStart(a) {
+  S.appUse[a.id] = (S.appUse[a.id] || 0) + 1; store.set('appUse', S.appUse);
+  invoke('quick_forget');      // фокус получит запущенная программа, а не прежнее окно
+  invoke('launch_app', { path: appPath(a) });
+  invoke('note', { text: 'quick app ' + a.name });
+  const el = $('#ask'); if (el) el.value = '';
+  S.quick = null; typing(false); setMode('compact');
+}
+
+// Что сделает Enter в строке — показывается плашкой под ней.
+function quickTry(raw) {
+  const t = raw.trim();
+  if (!t) return null;
+  let m;
+  if (/^(?:\?|？|помощь|допомога|help|команды|что умеешь\??)$/i.test(t)) return { kind: 'help', ic: 'info', text: 'What this bar can do: press an example and it lands here', hint: 'Esc — close' };
+  if ((m = t.match(/^(?:focus session|focus)(?:\s+(\d{1,3})\s*(?:min\S*|хв\S*|m|min)?)?$/i)) || (m = t.match(/^(?:работа|робота|work)\s+(\d{1,3})\s*(?:min\S*|хв\S*|m|min)?$/i))) {
+    const min = Math.max(1, Math.min(240, Number(m[1] || 50)));
+    return { kind: 'focus', ic: 'focus', text: `Focus ${durText(min)}${S.sc.focus ? ' · messages will wait' : ''}`, hint: 'Enter — start', min };
+  }
+  if (/^(remind me|нагадай|remind)/i.test(t)) {
+    const r = parseReminder(t.replace(/^(нагадай|remind(\s+me)?)\s*/i, 'remind me '));
+    return r ? { kind: 'rem', ic: 'bell', text: `Remind me ${remWhen(r.at)}: ${r.text}`, hint: 'Enter — add', r }
+      : { kind: 'rem', ic: 'bell', text: 'When? “in 20 min”, “at 18:30”, “tomorrow at 9”', hint: '' };
+  }
+  if ((m = t.match(/^(?:timer|timer)\s+(\d+(?:[.,]\d+)?)\s*(s|с|s|sec|min|м|m|min|ч|h|h)?\.?(?:\s+(.*))?$/i)) || (m = t.match(/^(\d+(?:[.,]\d+)?)\s*(s|sec\S*|m|min\S*|h|hr\S*|hour\S*)(?:\s+(.*))?$/i))) {
+    const n = Number(m[1].replace(',', '.')), u = (m[2] || 'min').toLowerCase();
+    const min = /^(с|s)/.test(u) ? n / 60 : /^(ч|h)/.test(u) ? n * 60 : n;
+    if (min > 0 && min <= 24 * 60) {
+      const name = (m[3] || '').trim();
+      return { kind: 'timer', ic: 'timer', text: `Timer for ${durText(min)}${name ? ' · ' + name : ''}`, hint: 'Enter — start', min, name };
+    }
+  }
+  // “яркость 40”, “громкость 30”, “перерыв” / “перерыв 10”.
+  if ((m = t.match(/^(?:яркость|яскравість|brightness)\s*(\d{1,3})\s*%?$/i))) {
+    const v = Math.min(100, Number(m[1]));
+    return { kind: 'bri', ic: 'sun', text: `Monitor brightness: ${v}%`, hint: S.screens && !S.screens.length ? 'the monitor doesn’t answer over its cable (DDC/CI)' : 'Enter — set', v };
+  }
+  if ((m = t.match(/^(?:громкость|гучність|звук|volume)\s*(\d{1,3})\s*%?$/i))) {
+    const v = Math.min(100, Number(m[1]));
+    return { kind: 'vol', ic: 'volume', text: `Volume: ${v}%`, hint: 'Enter — set', v };
+  }
+  if ((m = t.match(/^(?:break|перерва|break)(?:\s+(\d{1,2})\s*(?:min\S*|хв\S*|m|min)?)?$/i))) {
+    const min = Math.max(1, Math.min(60, Number(m[1] || 5)));
+    return { kind: 'rest', ic: 'clock', text: `${min} min break — the bug will wait`, hint: 'Enter — start', min };
+  }
+  if (/^(?:translation|переведи|переклад|переклади|translate)(?:\s+(?:с\s+|з\s+|from\s+)?(?:the\s+)?(?:экрана|екрана|екрану|скрина|скрин|screen))?$/i.test(t)) {
+    return { kind: 'trscreen', ic: 'translate', text: 'Translate from the screen: select text with the mouse', hint: S.trKey && S.trHot ? 'Enter — start · or Ctrl+Alt+T' : 'Enter — start' };
+  }
+  if ((m = t.match(/^(?:translation|переведи|переклад|переклади|translate)\s*[:\-—]?\s+([\s\S]+)$/i))) {
+    const tr = S.quickTr && S.quickTr.src === m[1] ? S.quickTr : null;
+    return { kind: 'tr', ic: 'translate', text: tr ? tr.out : `Translate: “${m[1].slice(0, 60)}”`, hint: tr ? (tr.busy || tr.failed ? '' : tr.copied ? 'copied' : 'Enter — copy') : 'Enter — translate', src: m[1] };
+  }
+  // “claude …”, “клод …”, “спроси …” — вопрос сразу в чат Claude (отправляет он сам); “claude экран” — показать кусок экрана.
+  if ((m = t.match(/^(?:claude|клод|клауд|ask(?:\s+claude)?|спроси(?:\s+(?:у\s+)?(?:claude|клода|клауда))?)(?=[\s,:—-]|$)[\s,:—-]*([\s\S]*)$/i))) {
+    const q = m[1].trim();
+    if (/^(?:про\s+|about\s+)?(?:the\s+)?(?:экран|экрана|скрин|скриншот|screen|screenshot)$/i.test(q)) return { kind: 'askscreen', bug: 1, text: 'Show Claude a piece of the screen: select it with the mouse', hint: 'Enter — start' };
+    if (q) return { kind: 'claude', bug: 1, text: `Ask Claude: “${q.length > 60 ? q.slice(0, 60) + '…' : q}”`, hint: 'Enter — open the chat, you press send', q };
+    if (!appMatches(t).length) return { kind: 'claude', bug: 1, text: 'Open Claude', hint: 'Enter — open', q: '' };
+  }
+  const c = calcTry(t);
+  if (c) return { kind: 'calc', ic: 'gauge', text: c.text, hint: c.value ? 'Enter — copy' : '', value: c.value };
+  const apps = appMatches(t);
+  if (apps.length) return { kind: 'app', ic: 'open', text: `Open ${apps[0].name}`, hint: 'Enter — open', app: apps[0], apps };
+  return null;
+}
+function askShow() {
+  const el = $('#ask'), box = $('[data-b="calc"]'), row = $('[data-b="apps"]');
+  S.quick = el ? quickTry(el.value) : null;
+  S.calc = S.quick && S.quick.kind === 'calc' ? { text: S.quick.text, value: S.quick.value } : null;
+  if (!box) return;
+  const q = S.quick;
+  box.classList.toggle('on', !!q);
+  box.querySelector('i').innerHTML = q ? (q.kind === 'app' ? appIconHTML(q.app, 18) : q.bug ? bugIcon(18, 'curious') : icon(q.ic, 15)) : '';
+  box.classList.toggle('claude', !!(q && q.bug));
+  box.querySelector(':scope > b').textContent = q ? q.text : '';
+  box.querySelector(':scope > span').textContent = q ? q.hint : '';
+  row && row.classList.toggle('help', !!(q && q.kind === 'help'));
+  if (row) row.innerHTML = q && q.kind === 'app' ? q.apps.slice(1).map((a) => `<button class="cap small" data-a="quick-app" data-v="${esc(a.id)}">${appIconHTML(a, 16)}${esc(a.name)}</button>`).join('')
+    : q && q.kind === 'help' ? QUICK_HELP.map(([ic, ex, shown, note]) => `<button class="cap small qx" data-a="quick-ex" data-v="${esc(ex)}">${icon(ic, 14)}${esc(shown)}${note ? `<small>${esc(note)}</small>` : ''}</button>`).join('') : '';
+  if (S.mode === 'open') layout();      // плашка и примеры меняют высоту карточки: длинная — прокручивается внутри
+  if (selftest) { clearTimeout(mapTimer); mapTimer = setTimeout(writeMap, 700); }      // примеры “?” — новые кнопки: проверке нужна карта
+}
+// Enter в строке: сделать то, что показано на плашке. Нечего — значит, это поиск.
+function quickRun() {
+  const q = S.quick; if (!q) return false;
+  const el = $('#ask');
+  const done = (what) => { if (el) el.value = ''; S.quick = null; invoke('note', { text: 'quick ' + what }); typing(false); setMode('compact'); };
+  if (q.kind === 'help') return true;      // Enter на “?” ничего не ищет
+  if (q.kind === 'calc') { used('calc'); return calcCopy(); }
+  if (q.kind === 'focus') { done('focus ' + q.min); startFocus(q.min); return true; }
+  if (q.kind === 'timer') { addTimer(q.min, q.name || `Timer for ${durText(q.min)}`); done('timer ' + q.min); return true; }
+  if (q.kind === 'rem') {
+    if (!q.r) return true;
+    used('remind');
+    S.reminders.push(q.r); store.set('reminders', S.reminders);
+    done('reminder'); toast('bell', 'I’ll remind you', remWhen(q.r.at), null); return true;
+  }
+  if (q.kind === 'tr') { quickTranslate(q.src); return true; }
+  if (q.kind === 'bri') { done('bri ' + q.v); brightnessAll(q.v); return true; }
+  if (q.kind === 'vol') { done('vol ' + q.v); volSetAt = 0; invoke('set_volume', { percent: q.v }); if (!T) toast('volume', 'Volume', q.v + '%', q.v / 100); return true; }
+  if (q.kind === 'rest') { done('rest ' + q.min); startBreak(q.min); return true; }
+  if (q.kind === 'trscreen') { done('trscreen'); setTimeout(() => invoke('snip_start', { mode: 'tr' }), 150); return true; }
+  if (q.kind === 'askscreen') { done('askscreen'); setTimeout(() => invoke('snip_start', { mode: 'ask' }), 150); return true; }
+  if (q.kind === 'claude') { if (el) el.value = ''; S.quick = null; tellClaude(q.q, 'quick'); return true; }
+  if (q.kind === 'app') { launchStart(q.app); return true; }
+  return false;
+}
+async function quickTranslate(src) {
+  const tr = S.quickTr && S.quickTr.src === src ? S.quickTr : null;
+  if (tr && tr.busy) return;
+  if (tr && tr.out && !tr.failed) { ownCopy = tr.out; invoke('copy_text', { text: tr.out }); tr.copied = true; askShow(); return; }
+  S.quickTr = { src, out: 'Translating…', busy: true }; askShow();
+  try { const [out] = await translate(src); S.quickTr = { src, out }; markDone('tr'); } catch (e) { S.quickTr = { src, out: 'Translation failed: ' + trWhy(e), failed: true }; }
+  invoke('note', { text: 'quick translated ' + !S.quickTr.failed });
+  askShow();
+}
+
+// Умный буфер: сумма — в своей валюте, цвет — в других записях, пример — ответ, чужой язык — предложить перевод.
+const MONEY_SIGN = { '$': 'USD', 'us$': 'USD', '€': 'EUR', '£': 'GBP', '₴': 'UAH', '₽': 'RUB', 'zł': 'PLN', '¥': 'JPY', '₸': 'KZT' };
+function amountOf(s) {
+  s = s.replace(/[\s\u00a0\u202f']/g, '');
+  if (!/^\d[\d.,]*$/.test(s)) return NaN;
+  const dot = s.lastIndexOf('.'), com = s.lastIndexOf(',');
+  if (dot >= 0 && com >= 0) { const dec = dot > com ? '.' : ','; return Number(s.split(dec === '.' ? ',' : '.').join('').replace(dec, '.')); }
+  const sep = dot >= 0 ? '.' : com >= 0 ? ',' : null;
+  if (!sep) return Number(s);
+  const parts = s.split(sep);
+  // “1,299” и “1.299” — тысячи (три цифры после знака), “49,99” и “49.99” — копейки
+  return parts.length > 2 || parts[1].length === 3 ? Number(parts.join('')) : Number(parts.join('.'));
+}
+function moneyOf(t) {
+  let m = t.match(/^(us\$|\$|€|£|₴|₽|¥|₸)\s?([\d\s.,']+)$/i), cur, num;
+  if (m) { cur = MONEY_SIGN[m[1].toLowerCase()]; num = m[2]; }
+  else if ((m = t.match(/^([\d\s.,']+?)\s?(\$|€|£|₴|₽|zł|¥|₸|[a-zа-яё]{2,8}\.?)$/i))) { cur = MONEY_SIGN[m[2].toLowerCase()] || curOf(m[2].replace(/\.$/, '')); num = m[1]; }
+  if (!cur || !num) return null;
+  const n = amountOf(num);
+  return n > 0 && isFinite(n) ? { n, cur } : null;
+}
+function hexColor(t) {
+  let m = t.match(/^#?([0-9a-f]{6})$/i), hex;
+  if (m && (t[0] === '#' || /[a-f]/i.test(m[1]))) hex = m[1];
+  else if ((m = t.match(/^#([0-9a-f]{3})$/i))) hex = [...m[1]].map((c) => c + c).join('');
+  let r, g, b;
+  if (hex) [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  else if ((m = t.match(/^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/i))) [r, g, b] = m.slice(1, 4).map(Number);
+  else return null;
+  if ([r, g, b].some((v) => v > 255)) return null;
+  const [R, G, B] = [r, g, b].map((v) => v / 255), max = Math.max(R, G, B), min = Math.min(R, G, B), l = (max + min) / 2, d = max - min;
+  const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  const h = !d ? 0 : max === R ? ((G - B) / d + 6) % 6 : max === G ? (B - R) / d + 2 : (R - G) / d + 4;
+  return { r, g, b, hex: '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase(), rgb: `rgb(${r}, ${g}, ${b})`, hsl: `hsl(${Math.round(h * 60)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)` };
+}
+// portfolio: text in another language = Cyrillic, or Latin letters without the small words English can't do without.
+const EN_WORDS = /^(the|a|an|and|or|of|to|in|on|at|is|are|was|were|be|it|its|this|that|these|with|for|from|by|as|not|no|you|your|i|i’m|i'm|my|me|we|our|he|she|they|their|have|has|had|do|does|did|can|will|would|what|how|which|when|who|but|if|so|then|than|there|here|about|into|out|up|down|all|more|one|two|new|open|click|press|copy|work|works|design|designer|good|morning|hello)$/i;
+function foreignText(t) {
+  const letters = (t.match(/\p{L}/gu) || []).length, cyr = (t.match(/[а-яёіїєґ]/gi) || []).length;
+  if (t.length < 12 || letters < 8 || /(https?:\/\/|www\.|@\w+\.\w|[{}<>=;$`|\\_]|--|\s-\w\b|^[a-z]:|^\/|\.(exe|dll|js|py|json|txt|png|jpg)\b)/i.test(t)) return false;
+  if (cyr / letters > 0.5) return true;
+  const words = t.toLowerCase().split(/[^\p{L}’']+/u).filter(Boolean);
+  return words.length >= 4 && words.filter((w) => EN_WORDS.test(w)).length / words.length < 0.12;
+}
+// Что подсказать по скопированному тексту: сумма в своей валюте, цвет, ответ примера, перевод.
+// 'wait' — сумма есть, а курсов ещё нет: они придут, и подсказка появится сама (S.tipWait).
+function tipOf(t, text) {
+  let m, c;
+  if (t.length <= 40 && (m = moneyOf(t))) {
+    const home = homeCur(), to = m.cur === home ? (home === 'USD' ? 'EUR' : 'USD') : home;
+    if (!S.rates) { S.tipWait = text; loadRates(); return 'wait'; }
+    if (!S.rates[m.cur] || !S.rates[to]) return null;
+    const raw = (m.n / S.rates[m.cur]) * S.rates[to], v = raw >= 100 ? Math.round(raw) : Math.round(raw * 100) / 100;
+    return { kind: 'money', ic: 'gauge', title: `≈ ${nice(v)} ${CUR_SIGN[to] || to} · ${nice(m.n)} ${m.cur}`, sub: `at today’s rate, ${m.cur} → ${to}`, value: String(v), valueText: `${nice(v)} ${CUR_SIGN[to] || to}` };
+  }
+  if (t.length <= 40 && (m = hexColor(t))) return { kind: 'color', ic: 'pipette', title: `${m.hex} · ${m.rgb}`, sub: m.hsl, ...m };
+  if (t.length <= 60 && /[+*/×÷^%]|\s-\s|\s(?:в|to|in)\s/i.test(t) && !/^\+?\d[\d\s()-]{6,}$/.test(t) && !/^\d{4}-\d{2}-\d{2}/.test(t) && (c = calcTry(t)) && c.value) {
+    return { kind: 'math', ic: 'gauge', title: c.text, sub: t, value: c.value, valueText: c.value };
+  }
+  if (foreignText(t)) {
+    const one = t.replace(/\s+/g, ' ');
+    return { kind: 'tr', ic: 'translate', title: 'Translate? ' + (one.length > 34 ? one.slice(0, 34) + '…' : one), sub: 'into English · the text goes to the translation service only if you press it', src: t };
+  }
+  return null;
+}
+function clipTip(text) {
+  if (S.game || S.mode === 'hidden') return;
+  const t = text.trim();
+  if (!t) return;
+  const tip = t.length <= 2000 ? tipOf(t, text) : null;
+  if (tip === 'wait') return;
+  const a = clipActs(t, tip);
+  freshSet(a.kind, { src: text, ...a });                     // раскроешь островок в ближайшие минуты — карточка откроется на этом
+  if (!S.tips) return;
+  if (S.mode === 'compact' && offer('clip', a.acts, a.say)) return;      // свёрнутый островок: “Скопировано” и капля с действиями
+  if (!tip) return;                                          // раскрытая карточка: тихая подсказка, как раньше
+  S.tip = tip; S.tipCopied = null;
+  notify('clip-tip', tip.ic, tip.title, tip.sub, 7000, true);
+  invoke('note', { text: 'tip ' + tip.kind });
+}
+// Скриншот (Win+Shift+S) или картинка с текстом на другом языке → тихая подсказка “Перевести скриншот?”.
+// Текст распознаётся на этом ПК; в сервис перевода уходит, только если нажать “Перевести”.
+const shotSeen = new Set();
+// Распознанный текст снимка: сколько в нём букв и не на чужом ли он языке (тогда tr — готовая подсказка перевода).
+function shotText(text) {
+  const t = String(text || '').replace(/[ \t]+/g, ' ').trim();
+  const letters = (t.match(/\p{L}/gu) || []).length, latin = (t.match(/[a-z]/gi) || []).length, words = (t.match(/[a-z]{2,}/gi) || []).length;
+  const one = t.replace(/\s+/g, ' ');
+  const tr = letters >= 16 && words >= 4 && foreignText(t)
+    ? { kind: 'tr', ic: 'translate', shot: true, title: 'Translate the screenshot? ' + (one.length > 30 ? one.slice(0, 30) + '…' : one), sub: 'text recognised on this PC · goes to the translation service only if you press it', src: t.slice(0, 1500), cut: t.length > 1500 }
+    : null;
+  return { t, letters, tr };
+}
+const shotFresh = (img) => S.clipLast === 'image' && S.clipImgs[0] && S.clipImgs[0].id === img.id;      // пока распознавали, не скопировали ли другое
+function shotTipFrom(img, text) {
+  const { t, tr } = shotText(text);
+  if (!shotFresh(img) || !tr || !S.tips || S.game) return;
+  S.tip = tr; S.tipCopied = null;
+  notify('clip-tip', tr.ic, tr.title, tr.sub, 9000, true);
+  invoke('note', { text: `tip tr-shot chars=${t.length}` });
+}
+function pageTip(cur) {
+  const t = S.tip;
+  cur.n.until = Math.max(cur.n.until, Date.now() + 60e3);      // пока карточка открыта, подсказка не исчезает
+  const art = t.kind === 'color' ? `<div class="art tipcolor" style="background:${t.hex}"></div>` : `<div class="art">${icon(cur.n.ic, 26)}</div>`;
+  const ok = (k) => icon(S.tipCopied === k ? 'check' : 'copy', 15);
+  let body = '', buttons;
+  if (t.kind === 'tr') {
+    body = t.out ? `<div class="tipout scroll">${esc(t.out)}</div>` : '';
+    buttons = t.out && !t.failed
+      ? `<button class="cap fill grow" data-a="tip-copy" data-v="out">${ok('out')}${S.tipCopied === 'out' ? 'Copied' : 'Copy translation'}</button>`
+      : `<button class="cap fill grow" data-a="tip-tr" ${t.busy ? 'disabled' : ''}>${icon('translate', 16)}${t.busy ? 'Translating…' : t.failed ? 'Try again' : 'Translate'}</button>`;
+    if (t.failed) buttons += `<button class="cap" data-a="tip-gt">${icon('globe', 16)}Google Translate</button>`;
+  } else if (t.kind === 'color') {
+    buttons = ['hex', 'rgb', 'hsl'].map((k) => `<button class="cap ${k === 'hex' ? 'fill grow' : ''}" data-a="tip-copy" data-v="${k}">${ok(k)}${esc(t[k])}</button>`).join('');
+  } else {
+    buttons = `<button class="cap fill grow" data-a="tip-copy" data-v="value">${ok('value')}${S.tipCopied === 'value' ? 'Copied' : 'Copy ' + esc(t.valueText)}</button>`;
+  }
+  const title = t.kind === 'tr' ? (t.shot ? 'Translate the text in the screenshot?' : 'Translate into English?') : cur.n.title;
+  const line = t.kind === 'tr' ? t.src.replace(/\s+/g, ' ') : '';
+  const sub = t.kind === 'tr' ? (t.out ? (t.failed ? '' : 'translation is ready') : (line.length > 90 ? line.slice(0, 90) + '…' : line) + (t.cut ? ' · I’ll translate the first 1500 characters' : '')) : cur.n.text;
+  return `
+    <div class="row">${art}<div class="grow"><div class="title">${esc(title)}</div><div class="sub wrap">${esc(sub || '')}</div></div></div>
+    ${body}
+    <div class="buttons">${buttons}<button class="cap" data-a="dismiss" data-v="${cur.id}">Got it</button></div>`;
+}
+
 /* ---------- быстрый поиск и вопрос к ИИ ---------- */
-// Строка на «Главной»: Enter — Google, Ctrl+Enter — выбранный ИИ. Всё открывается в мини-окне.
+// Строка на “Главной”: Enter — Google, Ctrl+Enter — выбранный ИИ. Всё открывается в мини-окне.
 // Каждый ИИ: id, имя, адрес, адрес с готовым вопросом (если сайт так умеет), пояснение.
 const AIS = [
   ['chatgpt', 'ChatGPT', 'https://chatgpt.com/', (q) => `https://chatgpt.com/?q=${q}`, 'your account · pictures'],
-  ['gemini', 'Gemini', 'https://gemini.google.com/app', null, 'input Google · pictures'],
+  ['gemini', 'Gemini', 'https://gemini.google.com/app', null, 'Google sign-in · pictures'],
   ['claude', 'Claude', 'https://claude.ai/new', (q) => `https://claude.ai/new?q=${q}`, 'your subscription'],
   ['duck', 'Duck.ai', 'https://duck.ai/', (q) => `https://duckduckgo.com/?q=${q}&ia=chat&bang=1`, 'free, no sign-in'],
   ['pplx', 'Perplexity', 'https://www.perplexity.ai/', (q) => `https://www.perplexity.ai/search/new?q=${q}`, 'free, with sources'],
@@ -612,64 +953,212 @@ function pageAi() {
     <div class="set" style="margin-top:8px">${icon('globe', 18)}<span class="grow">Open in the regular browser<small>turn on if a site won’t let you sign in inside the mini window (it happens with sign-in via Google)</small></span><button class="switch ${S.aiOut === 'browser' ? 'on' : ''}" data-a="ai-out" role="switch" aria-checked="${S.aiOut === 'browser'}" aria-label="Open in the regular browser"><i></i></button></div>`;
 }
 
-/* ---------- игра: игровой режим и «перед игрой» ---------- */
-// В полноэкранной игре капсула не мешает: остаётся тонкая строка с нагрузкой, клики проходят сквозь неё.
+/* ---------- игра: игровой режим, строка в игре, “перед игрой” ---------- */
+// В полноэкранной игре капсула не мешает: остаётся строка с FPS и нагрузкой, клики проходят сквозь неё.
+// Стоит она справа сверху — у большинства игр там пусто; у игры может быть своё место (запоминается).
 const gamebar = document.getElementById('gamebar');
 let barText = '';
+const BAR_SIDES = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
+const BAR_MODES = [
+  ['modest', 'Modest', 'FPS and time; the rest only when something is off (heat, ping, charge)'],
+  ['standard', 'Standard', 'FPS, graphics card, processor, memory, ping, mouse and time'],
+  ['info', 'Detailed', 'two rows: plus 1 % low, frame time, input latency, video memory and network'],
+];
+// Свои места по умолчанию для игр, где справа сверху свой интерфейс (совет Андрия: в Terraria — слева).
+const GAME_SIDES = { 'terraria.exe': 'left' };
+const gameName = (exe) => { const n = (exe || '').replace(/\.exe$/i, ''); return n ? n.charAt(0).toUpperCase() + n.slice(1) : ''; };
+const ownSide = (exe) => (exe && (S.barSides[exe] || GAME_SIDES[exe])) || null;
+const barSide = (exe = S.gameExe) => ownSide(exe) || S.barSide;
+const ms1 = (v) => (v < 10 ? v.toFixed(1) : String(Math.round(v)));
+const LAT_LABEL = { input: 'input', pc: 'latency', display: 'to screen' };
+// Строка из данных: d = { stats, fps, ping, periph, power }. Одна функция и для игры, и для образца на вкладке.
+function barHTML(mode, d) {
+  const s = d.stats, g = s && s.gpu, f = d.fps && d.fps.state === 'ok' && d.fps.frames ? d.fps : null;
+  const ping = d.ping && d.ping.ms != null ? d.ping.ms : null;
+  const m = d.periph && d.periph.devices.find((x) => !x.stale && periphPct(x) != null);
+  const mPct = m ? periphPct(m) : null, mLow = m && mPct <= 15 && !m.charging;
+  const bat = d.power && d.power.has_battery ? d.power : null, batLow = bat && bat.percent <= 15 && !bat.plugged;
+  const gpuHot = !!(g && g.temp >= 85), pingHot = ping != null && ping >= 100;
+  const sp = (hot, html) => `<span${hot ? ' class="hot"' : ''}>${html}</span>`;
+  const info = mode === 'info';
+  const fps = f ? sp(f.fps < 30, `<b>${Math.round(f.fps)}</b><small>FPS</small>`) : '';
+  const low = f && f.low ? sp(f.low < 30, `<small>1%</small>${Math.round(f.low)}`) : '';
+  const frame = f && f.frame_ms ? `<span><small>frame</small>${ms1(f.frame_ms)}<small>ms</small></span>` : '';
+  const lat = f && f.latency_ms ? sp(f.latency_ms >= 60, `<small>${LAT_LABEL[f.latency] || 'latency'}</small>${Math.round(f.latency_ms)}<small>ms</small>`) : '';
+  const gpu = g ? sp(gpuHot, `${icon('gpu', 12)}${g.temp}° · ${g.load}%${info && g.vram ? ` · <small>VRAM</small>${g.vram}%` : ''}`) : '';
+  const cpu = s ? sp(s.cpu >= 95, `${icon('cpu', 12)}${s.cpu}%`) : '';
+  const ram = s ? sp(s.ram >= 92, info && s.ram_total_gb ? `${icon('ram', 12)}${(s.ram_used_gb || 0).toFixed(1)}<small>/ ${Math.round(s.ram_total_gb)} GB</small>` : `${icon('ram', 12)}${s.ram}%`) : '';
+  const net = info && s && s.down != null ? `<span>${icon('down', 12)}${speed(s.down)}</span>` : '';
+  const pingH = ping != null ? sp(pingHot, `${icon('globe', 12)}${info ? '<small>ping</small>' : ''}${ping}<small>ms</small>`) : '';
+  const mouse = m ? sp(mLow, `${icon(kindIcon(m.kind), 12)}${mPct}%`) : '';
+  const battery = bat ? sp(batLow, `${icon('battery', 12)}${bat.percent}%`) : '';
+  const time = `<span>${icon('clock', 12)}${clock(new Date())}</span>`;
+  let rows;
+  if (mode === 'modest') {
+    const first = fps || (g ? sp(gpuHot, `${icon('gpu', 12)}${g.temp}°`) : cpu);
+    rows = [[first, f && gpuHot ? gpu : '', pingHot ? pingH : '', mLow ? mouse : '', batLow ? battery : '', time]];
+  } else if (info) {
+    rows = [[fps, low, frame, lat, pingH], [gpu, cpu, ram, net, mouse, battery, time]];
+  } else {
+    rows = [[fps, gpu, cpu, ram, pingH, mouse, battery, time]];
+  }
+  return rows.map((r) => r.filter(Boolean).join('')).filter(Boolean).map((r) => `<div class="gb-row">${r}</div>`).join('');
+}
 function gameBar() {
   if (!S.game) return;
-  const s = S.stats, hot = (v, lim) => (v >= lim ? ' class="hot"' : '');
-  const parts = [];
-  if (s && s.gpu) parts.push(`<span${hot(s.gpu.temp, 85)}>${icon('gpu', 12)}${s.gpu.temp}° · ${s.gpu.load}%</span>`);
-  if (s) parts.push(`<span${hot(s.cpu, 95)}>${icon('cpu', 12)}${s.cpu}%</span>`, `<span${hot(s.ram, 92)}>${icon('ram', 12)}${s.ram}%</span>`);
-  const m = S.periph && S.periph.devices.find((d) => !d.stale && periphPct(d) != null);
-  if (m) parts.push(`<span${periphPct(m) <= 15 && !m.charging ? ' class="hot"' : ''}>${icon(kindIcon(m.kind), 12)}${periphPct(m)}%</span>`);
-  if (S.power && S.power.has_battery) parts.push(`<span${S.power.percent <= 15 && !S.power.plugged ? ' class="hot"' : ''}>${icon('battery', 12)}${S.power.percent}%</span>`);
-  parts.push(`<span>${icon('clock', 12)}${clock(new Date())}</span>`);
-  const html = parts.join('');
+  const html = barHTML(S.barMode, { stats: S.stats, fps: S.fps, ping: S.ping, periph: S.periph, power: S.power });
   if (html !== barText) { barText = html; gamebar.innerHTML = html; }
 }
+// Окно в игре переезжает в угол монитора с игрой, пока видна только строка; показал островок — он снова по центру.
+let barSent = '';
+function syncBar() {
+  const on = !!(S.game && S.mode === 'hidden'), side = barSide();
+  gamebar.dataset.side = side; gamebar.dataset.mode = S.barMode;
+  const key = `${on}:${side}`;
+  if (key !== barSent) { barSent = key; invoke('game_bar', { on, side }); }
+}
+// Место для игры (exe) или общее. Совпало с тем, что и так было бы, — своё место не хранится.
+function setBarSide(side, exe = S.gameExe) {
+  if (exe) {
+    if (side === (GAME_SIDES[exe] || S.barSide)) delete S.barSides[exe]; else S.barSides[exe] = side;
+    store.set('barSides', S.barSides);
+  } else { S.barSide = side; store.set('barSide', side); }
+  invoke('note', { text: `bar side=${side} exe=${exe || '-'} now=${barSide()}` });
+  syncBar(); render();
+}
+function setBarMode(mode) {
+  S.barMode = mode; store.set('barMode', mode);
+  invoke('note', { text: 'bar mode=' + mode });
+  barText = ''; syncBar(); gameBar(); render();
+}
 listen('game', (e) => {
-  S.game = !!e.payload;
-  invoke('note', { text: 'game=' + S.game });
+  const p = e.payload, on = p && typeof p === 'object' ? !!p.on : !!p;
+  S.game = on;
+  if (on) { S.gameExe = (p && p.exe) || ''; S.fps = null; S.ping = null; if (S.gameExe) store.set('lastGame', S.gameExe); }      // имя игры остаётся после неё — для настроек на вкладке
+  if (on) gameStart(S.gameExe, (p && p.pid) || 0); else gameAt = 0;
+  invoke('note', { text: 'game=' + S.game + (on ? ` exe=${S.gameExe} side=${barSide()} mode=${S.barMode}` : '') });
   if (S.game) setMode('hidden'); else if (S.mode === 'hidden') setMode('compact');
-  gameBar(); layout();
+  barText = ''; gameBar(); layout();
 });
+// Ctrl+Shift+стрелки в игре: ← → двигают строку (место запоминается для этой игры), ↑ ↓ — больше или меньше данных.
+listen('bar-key', (e) => {
+  const k = e.payload;
+  if (k === 'left' || k === 'right') {
+    const order = BAR_SIDES.map((x) => x[0]), i = order.indexOf(barSide());
+    const next = order[Math.max(0, Math.min(order.length - 1, i + (k === 'left' ? -1 : 1)))];
+    if (next !== barSide()) setBarSide(next);
+  } else if (k === 'up' || k === 'down') {
+    const order = BAR_MODES.map((x) => x[0]), i = order.indexOf(S.barMode);
+    const next = order[Math.max(0, Math.min(order.length - 1, i + (k === 'up' ? 1 : -1)))];
+    if (next !== S.barMode) setBarMode(next);
+  }
+});
+let fpsNoted = 0;
+listen('fps', (e) => {
+  S.fps = e.payload;
+  if (S.fps && S.fps.state === 'ok' && Date.now() - fpsNoted > 5000) { fpsNoted = Date.now(); invoke('note', { text: `fps shown ${Math.round(S.fps.fps)} mode=${S.barMode}` }); }
+  if (S.fps && /^(denied|relogin)$/.test(S.fps.state) && S.pmAccess === 'ok') loadPm();
+  gameBar();
+  if (S.mode === 'open' && S.page === 'game') render();
+});
+listen('ping', (e) => { S.ping = e.payload; gameBar(); });
+// Разрешение Windows на счётчик кадров и сам счётчик (PresentMon рядом с программой).
+function loadPm() {
+  invoke('perf_access').then((r) => { if (r) { S.pmAccess = r.access; S.pmTool = !!r.tool; render(); } }).catch(() => {});
+}
+function pmGrant() {
+  if (S.pmBusy) return;
+  S.pmBusy = true; S.pmMsg = ''; render();
+  invoke('perf_grant').then((r) => {
+    S.pmBusy = false;
+    if (!r) { S.pmMsg = ''; }
+    else if (r.ok) { S.pmAccess = r.access || 'relogin'; S.pmMsg = ''; }
+    else S.pmMsg = r.cancelled ? 'Permission not given: the Windows dialog was closed. You can press again.' : `Didn’t work: ${r.error || 'a Windows error'}.`;
+    invoke('note', { text: `perf grant ok=${!!(r && r.ok)} access=${S.pmAccess}` });
+    render();
+  }).catch(() => { S.pmBusy = false; S.pmMsg = 'Couldn’t open the permission dialog.'; render(); });
+}
+// Как кадры попадают на экран — подсказка для тех, кто гонится за задержкой.
+function presentNote(mode) {
+  if (!mode) return '';
+  if (/Independent Flip|Legacy Flip/i.test(mode)) return 'frames go straight to the screen';
+  if (/Composed/i.test(mode)) return 'frames go through the Windows desktop (one extra frame of latency) — “Full screen” in the game is better';
+  return '';
+}
 function loadProcs() {
   S.procs = null; render();
   invoke('top_apps').then((list) => {
-    S.procs = list || [{ name: 'chrome.exe', cpu: 12, ram_mb: 2380, count: 24 }, { name: 'Telegram.exe', cpu: 1, ram_mb: 410, count: 1 }, { name: 'Figma.exe', cpu: 3, ram_mb: 1260, count: 6 }, { name: 'steamwebhelper.exe', cpu: 0, ram_mb: 520, count: 7 }];
+    S.procs = list || [{ name: 'chrome.exe', cpu: 12, ram_mb: 2380, count: 24 }, { name: 'Telegram.exe', cpu: 1, ram_mb: 410, count: 1 }, { name: 'Figma.exe', cpu: 3, ram_mb: 1260, count: 6 }, { name: 'steamwebhelper.exe', cpu: 0, ram_mb: 520, count: 7, keep: true }];
     render();
   });
 }
+function barSettings() {
+  const exe = S.gameExe, name = gameName(exe), side = barSide(exe), own = exe && ownSide(exe);
+  const seg = (a, list, cur) => `<div class="seg" role="radiogroup">${list.map(([v, label]) => `<button class="cap small ${cur === v ? 'on' : ''}" data-a="${a}" data-v="${v}" role="radio" aria-checked="${cur === v}">${label}</button>`).join('')}</div>`;
+  const mode = BAR_MODES.find((m) => m[0] === S.barMode) || BAR_MODES[1];
+  // Образец: настоящие показатели компьютера; FPS и пинг — из игры, а без игры — пример.
+  const sample = S.fps && S.fps.state === 'ok' ? S.fps : { state: 'ok', fps: 144, low: 97, frame_ms: 6.9, latency_ms: 18, latency: 'input', frames: 144 };
+  const demoStats = S.stats || { cpu: 21, ram: 58, ram_used_gb: 9.3, ram_total_gb: 16, gpu: { temp: 67, load: 52, vram: 61 }, down: 2.1 * 1048576 };
+  const demo = barHTML(S.barMode, { stats: demoStats, fps: sample, ping: S.ping && S.ping.ms != null ? S.ping : { ms: 24 }, periph: S.periph, power: S.power });
+  const where = exe ? `in ${esc(name)}${S.game ? '' : ' (last game)'}` : 'in all games';
+  const whereSub = own ? (S.barSides[exe] ? 'this game has its own place — remembered' : 'better for this game: its own interface sits at the top right') : exe ? 'the choice is remembered for this game' : 'the top right is empty in most games; a game can have its own place';
+  const sideName = (v) => (BAR_SIDES.find((x) => x[0] === v) || ['', v])[1].toLowerCase();
+  const owns = Object.entries(S.barSides);
+  const chips = owns.length ? `<div class="chips">${owns.map(([e, v]) => `<button class="cap small" data-a="bar-reset" data-v="${esc(e)}" aria-label="Reset the place for ${esc(gameName(e))}">${esc(gameName(e))} — ${sideName(v)}${icon('x', 13)}</button>`).join('')}</div>` : '';
+  const f = S.fps;
+  const live = S.game && f && f.state === 'ok' ? `<div class="gb-live"><span>${Math.round(f.fps)}<small>FPS</small></span>${f.low ? `<span>${Math.round(f.low)}<small>1 % low</small></span>` : ''}<span>${ms1(f.frame_ms)}<small>ms frame</small></span>${f.latency_ms ? `<span>${Math.round(f.latency_ms)}<small>ms ${LAT_LABEL[f.latency] || 'latency'}</small></span>` : ''}${presentNote(f.mode) ? `<span>${presentNote(f.mode)}</span>` : ''}</div>` : '';
+  let fpsRow;
+  if (!S.pmTool) fpsRow = `<span class="grow">Frame counter<small>counter file not found — reinstall Saar from the latest release</small></span>`;
+  else if (S.pmAccess === 'ok') fpsRow = `<span class="grow">Frame and latency counter<small>${S.game && f && f.state === 'wait' ? 'waiting for game frames…' : S.game && f && f.state === 'stopped' ? 'the counter stopped — restarting it' : 'FPS, 1 % low, frame time and input latency come from Windows; nothing is injected into the game'}</small>${live}</span><button class="switch ${S.fpsOn ? 'on' : ''}" data-a="fps-toggle" role="switch" aria-checked="${S.fpsOn}" aria-label="Frame counter"><i></i></button>`;
+  else if (S.pmAccess === 'relogin') fpsRow = `<span class="grow">Frame counter: almost ready<small>sign out of Windows and in again (or restart) — then FPS appears in the bar</small></span>${icon('check', 18)}`;
+  else if (S.pmAccess === 'none') fpsRow = `<span class="grow">Frame and latency counter<small>${S.pmMsg || 'Windows shows game frames only with permission. Press once and confirm in the Windows dialog — same as for FPS in Xbox Game Bar'}</small></span><button class="cap small fill" data-a="perf-grant" ${S.pmBusy ? 'disabled' : ''}>${S.pmBusy ? 'Waiting for Windows…' : 'Allow'}</button>`;
+  else fpsRow = `<span class="grow">Frame counter<small>checking the permission…</small></span>`;
+  return `
+    <div class="sect">${icon('monitor', 13)}In-game bar</div>
+    <div class="gb-demo" data-side="${side}" data-mode="${S.barMode}"><div class="gbar" data-mode="${S.barMode}" data-side="${side}">${demo}</div><small class="gb-note">how the bar looks in a game</small></div>
+    <div class="set">${icon('expand', 18)}<span class="grow">Where ${where}<small>${whereSub}</small></span>${seg('bar-side', BAR_SIDES, side)}</div>
+    ${chips}
+    <div class="set">${icon('sliders', 18)}<span class="grow">How much to show<small>${mode[2]}</small></span>${seg('bar-mode', BAR_MODES.map((m) => [m[0], m[1]]), S.barMode)}</div>
+    <div class="set">${icon('gauge', 18)}${fpsRow}</div>
+    <div class="hint pad">${icon('keyboard', 13)}In a game: Ctrl+Shift+← → — move the bar (remembered for this game), Ctrl+Shift+↑ ↓ — more or less data. Ping goes to the nearest internet server (1.1.1.1); the game itself shows the ping to its own server.</div>`;
+}
 function pageGame() {
   const sw = (a, on, label) => `<button class="switch ${on ? 'on' : ''}" data-a="${a}" role="switch" aria-checked="${!!on}" aria-label="${label}"><i></i></button>`;
-  const mem = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', ',') + ' GB' : mb + ' MB');
+  const mem = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb + ' MB');
   const rows = S.procs == null ? `<div class="hint pad">${icon('gauge', 13)}measuring load…</div>`
     : !S.procs.length ? `<div class="hint pad">${icon('check', 13)}No heavy apps in the background</div>`
-    : S.procs.map((p) => { const ask = S.confirm === 'close:' + p.name; return `<div class="proc"><span class="p-name">${esc(p.name.replace(/\.exe$/i, ''))}${p.count > 1 ? `<small>×${p.count}</small>` : ''}</span><span class="p-val">${icon('cpu', 13)}${p.cpu}%</span><span class="p-val">${icon('ram', 13)}${mem(p.ram_mb)}</span><button class="cap small ${ask ? 'ask' : ''}" data-a="proc-close" data-v="${esc(p.name)}">${icon('x', 14)}${ask ? 'Close for sure?' : 'Close'}</button></div>`; }).join('');
+    : S.procs.map((p) => {
+      const ask = S.confirm === 'close:' + p.name;
+      // Сценарий “Игра”: отметить, что закрывать при запуске этой игры (саму игру — нельзя).
+      const mine = S.sc.game && S.gameExe && p.name.toLowerCase() !== S.gameExe.toLowerCase(), can = mine && !p.keep, picked = can && (S.gameClose[S.gameExe] || []).includes(p.name);
+      const pick = mine && p.keep ? '<span class="p-keep" title="Game store or anti-cheat: closing it closes the game too">the game needs it</span>' : can ? `<button class="cap small ${picked ? 'on' : ''}" data-a="game-pick" data-v="${esc(p.name)}" title="${picked ? 'Don’t close' : 'Close'} when starting ${esc(gameName(S.gameExe))}">${icon(picked ? 'check' : 'gamepad', 14)}When gaming</button>` : '';
+      return `<div class="proc"><span class="p-name">${esc(p.name.replace(/\.exe$/i, ''))}${p.count > 1 ? `<small>×${p.count}</small>` : ''}</span><span class="p-val">${icon('cpu', 13)}${p.cpu}%</span><span class="p-val">${icon('ram', 13)}${mem(p.ram_mb)}</span>${pick}<button class="cap small ${ask ? 'ask' : ''}" data-a="proc-close" data-v="${esc(p.name)}">${icon('x', 14)}${ask ? 'Close for sure?' : 'Close'}</button></div>`;
+    }).join('');
   return `
-    <div class="set">${icon('gamepad', 18)}<span class="grow">Game mode<small>in a game the capsule becomes a thin load line and messages stay quiet; show the island — Ctrl+Shift+Space</small></span>${sw('game-toggle', S.gameOn, 'Game mode')}</div>
-    <div class="set">${icon('bolt', 18)}<span class="grow">Maximum performance<small>${S.perfFail ? 'in this Windows this power plan doesn’t exist — couldn’t turn it on' : 'power plan Windows while you play; turn it off after — less noise and heat'}</small></span>${sw('perf-toggle', S.perf, 'Maximum performance')}</div>
+    <div class="set">${icon('gamepad', 18)}<span class="grow">Game mode<small>in a game the capsule becomes a bar with FPS and load, messages stay quiet; show the island — Ctrl+Shift+Space</small></span>${sw('game-toggle', S.gameOn, 'Game mode')}</div>
+    ${S.gameOn ? barSettings() : ''}
+    <div class="set">${icon('bolt', 18)}<span class="grow">Maximum performance<small>${S.perfFail ? 'this Windows has no such power plan — couldn’t turn it on' : S.sc.game ? 'a Windows power plan — switch it on by hand' : 'a Windows power plan while you play; switch it off after — less noise and heat'}</small></span>${sw('perf-toggle', S.perf, 'Maximum performance')}</div>
+    ${S.sc.game ? `<div class="set">${icon('wand', 18)}<span class="grow">Turn it on automatically while gaming<small>scene “Game”: when the game closes, the old plan comes back</small></span>${sw('game-power', S.gamePower, 'Maximum performance while gaming')}</div>` : ''}
+    ${gameSceneHTML()}
     <div class="sect">${icon('gauge', 13)}What is loading the computer now<span class="grow"></span><button class="cap small" data-a="proc-refresh">${icon('restart', 14)}Refresh</button></div>
     <div class="scroll">${rows}</div>
-    <div class="hint pad">${icon('info', 13)}«Close” quits the app at once: anything unsaved is lost. System processes are not listed.</div>`;
+    <div class="hint pad">${icon('info', 13)}“Close” quits the app at once: anything unsaved is lost. System processes are not listed.</div>`;
 }
 
-/* ---------- напоминания ---------- */
-// «в 18:00 позвонить маме», «через 20 мин выключить плиту», «завтра в 9 отправить письмо».
-function parseReminder(raw) {
-  let text = raw.trim().replace(/^напомни(ть)?( мне)?[,:]?\s*/i, ''), at = null;
+/* ---------- reminders ---------- */
+// “в 18:00 позвонить маме”, “через 20 мин выключить плиту”, “завтра в 9 отправить письмо”.
+function parseReminder(raw) {      // portfolio: the same reminders in English — “in 20 min”, “at 18:00”, “at 6 pm”, “tomorrow at 9”
+  let text = raw.trim().replace(/^remind(\s+me)?[,:]?\s*/i, ''), at = null;
   const now = new Date();
-  let m = text.match(/in\s+(\d+)\s*(s|min|h|ч)\S*/i);
-  if (m) at = now.getTime() + Number(m[1]) * (/^s/i.test(m[2]) ? 1e3 : /^min/i.test(m[2]) ? 60e3 : 3600e3);
-  else if ((m = text.match(/(tomorrow\s+)?в\s+(\d{1,2})(?:[:.](\d{2}))?(?:\s*(?:h|h|h|ч)(?![а-яё]))?/i))) {
-    const d = new Date(now); d.setHours(Number(m[2]), Number(m[3] || 0), 0, 0);
-    if (m[1] || d <= now) d.setDate(d.getDate() + 1);
+  let m = text.match(/\bin\s+(\d+)\s*(s|sec|m|min|h|hr|hour)[a-z]*\b/i);
+  if (m) at = now.getTime() + Number(m[1]) * (/^s/i.test(m[2]) ? 1e3 : /^m/i.test(m[2]) ? 60e3 : 3600e3);
+  else if ((m = text.match(/\b(tomorrow\s+)?at\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\b(\s+tomorrow\b)?/i))) {
+    const h = Number(m[2]) % (m[4] ? 12 : 24) + (/pm/i.test(m[4] || '') ? 12 : 0), d = new Date(now); d.setHours(h, Number(m[3] || 0), 0, 0);
+    if (m[1] || m[5] || d <= now) d.setDate(d.getDate() + 1);
     if (Number(m[2]) < 24 && Number(m[3] || 0) < 60) at = d.getTime();
   }
   if (!at) return null;
-  text = text.replace(m[0], ' ').replace(/\s+/g, ' ').trim();
+  text = text.replace(m[0], ' ').replace(/\s+/g, ' ').trim().replace(/^(to|that)\s+/i, '');
   return { id: 'r' + Date.now(), at, text: text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Reminder' };
 }
 const remWhen = (at) => { const d = new Date(at), t = new Date(); const day = d.toDateString() === t.toDateString() ? 'today' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); return `${day}, ${clock(d)}`; };
@@ -718,31 +1207,41 @@ function pageNote() {
     ${list ? `<div class="scroll short">${list}</div>` : ''}`;
 }
 
-/* ---------- экран: снимки, текст с экрана, QR-код, пипетка ---------- */
-const SNIPS = [['area', 'crop', 'Area'], ['full', 'monitor', 'Full screen'], ['text', 'text', 'Text from the screen'], ['qr', 'qr', 'QR-code'], ['color', 'pipette', 'Colour picker']];
+/* ---------- экран: снимки, текст с экрана, QR code, пипетка ---------- */
+const SNIPS = [['area', 'crop', 'Area'], ['full', 'monitor', 'Full screen'], ['text', 'text', 'Text from the screen'], ['tr', 'translate', 'Translation'], ['qr', 'qr', 'QR code'], ['color', 'pipette', 'Colour picker']];
 const isLink = (t) => /^https?:\/\/\S+$/i.test(String(t).trim());
 function pageScreen() {
   const r = S.snip;
   const btn = (a, ic, label) => `<button class="cap small" data-a="${a}">${icon(ic, 14)}${label}</button>`;
-  let res = `<div class="hint pad">${icon('info', 13)}The screenshot goes straight to the clipboard and to the “Pictures → Saar». Text, QR-code and colour — to the clipboard.</div>`;
+  let res = `<div class="hint pad">${icon('info', 13)}A screenshot goes straight to the clipboard and to “Pictures → Saar”. Text, QR codes and colours go to the clipboard. A translation appears right next to the text${S.trKey && S.trHot ? ' · Ctrl+Alt+T' : ''}.</div>`;
   if (r && !r.ok) {
-    const why = r.kind === 'text' ? 'No text found. Select a larger area; the recognition language comes from the languages of Windows.'
-      : r.kind === 'qr' ? 'In the selected area QR-no code found.' : r.kind === 'color' ? 'Couldn’t read the colour.' : 'Couldn’t save the screenshot.';
+    const why = r.kind === 'text' || r.kind === 'tr' ? 'No text found. Select a larger area; the recognition language comes from the languages of Windows.'
+      : r.kind === 'qr' ? 'No QR code in the selected area.' : r.kind === 'color' ? 'Couldn’t read the colour.' : 'Couldn’t save the screenshot.';
     res = `<div class="res"><div class="res-head bad">${icon('info', 16)}<b>${why}</b></div></div>`;
   } else if (r && (r.kind === 'area' || r.kind === 'full')) {
     res = `<div class="res"><div class="res-head">${icon('check', 16)}<b>Screenshot saved and in the clipboard</b><span>${r.w} × ${r.h}</span></div>
       <div class="res-sub">${icon('folder', 13)}${esc(r.path.split(/[\\/]/).slice(-2).join(' → '))}</div>
       <div class="buttons">${btn('snip-open', 'open', 'Open')}${btn('snip-folder', 'folder', 'Folder')}</div></div>`;
+  } else if (r && r.kind === 'tr') {
+    const done = r.out && !r.failed;
+    res = `<div class="res"><div class="res-head">${icon(r.failed ? 'info' : 'translate', 16)}<b>${done ? 'Translation from the screen' : r.failed ? 'Translation failed' : 'Translating…'}</b><span>${done ? 'into ' + (LANG[r.to] || 'English') : ''}</span></div>
+      ${done ? `<div class="res-text">${esc(r.out)}</div>` : ''}
+      <div class="res-sub">${icon('text', 13)}${esc(r.text.replace(/\s+/g, ' ').slice(0, 160))}</div>
+      <div class="buttons">${done ? btn('snip-tr-copy', 'copy', 'Copy translation') : ''}${btn('snip-gt', 'globe', 'Google Translate')}${btn('snip-to-text', 'text', 'Original to “Text”')}</div></div>`;
   } else if (r && r.kind === 'color') {
     const n = parseInt(r.text.slice(1), 16);
     res = `<div class="res"><div class="res-head"><i class="swatch" style="background:${esc(r.text)}"></i><b>${esc(r.text)}</b><span>rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})</span></div>
       <div class="res-sub">${icon('check', 13)}the colour code is in the clipboard</div></div>`;
   } else if (r) {
-    res = `<div class="res"><div class="res-head">${icon('check', 16)}<b>${r.kind === 'qr' ? 'QR-code read' : 'Text from the screen'}</b><span>already in the clipboard</span></div>
+    res = `<div class="res"><div class="res-head">${icon('check', 16)}<b>${r.kind === 'qr' ? 'QR code read' : 'Text from the screen'}</b><span>already in the clipboard</span></div>
       <div class="res-text">${esc(r.text)}</div>
       <div class="buttons">${r.kind === 'qr' && isLink(r.text) ? btn('snip-link', 'globe', 'Open link') : ''}${btn('snip-translate', 'translate', 'Translate')}${btn('snip-to-text', 'text', 'Edit in “Text”')}</div></div>`;
   }
-  return `<div class="tiles five">${SNIPS.map(([v, ic, label]) => `<button class="tile small" data-a="snip" data-v="${v}">${icon(ic, 22)}<span>${label}</span></button>`).join('')}</div>${recHTML()}${res}`;
+  // Ask Claude про то, что на экране: снимок куска — в буфер, окно Claude открывается само, вставить — Ctrl+V.
+  const askRow = `<div class="recrow askrow"><span class="rr-ic">${bugIcon(26, 'curious')}</span>
+      <span class="grow"><b>Ask Claude about the screen</b><small>select a piece, a chat opens, paste the screenshot: Ctrl+V</small></span>
+      <button class="cap claude" data-a="claude-shot">${icon('crop', 16)}Select</button></div>`;
+  return `<div class="tiles six">${SNIPS.map(([v, ic, label]) => `<button class="tile small" data-a="snip" data-v="${v}">${icon(ic, 22)}<span>${label}</span></button>`).join('')}</div>${askRow}${recHTML()}${res}`;
 }
 // Запись экрана: строка с кнопкой, звук системы — переключателем; после записи — что получилось и куда.
 function recHTML() {
@@ -754,7 +1253,7 @@ function recHTML() {
   const on = !!S.rec;
   return `<div class="recrow ${on ? 'on' : ''}">
       <span class="rr-ic">${on ? '<i class="recdot"></i>' : icon('rec', 20)}</span>
-      <span class="grow"><b>${on ? 'Recording' : 'Screen recording'}</b><small>${on ? '<span data-b="recft"></span> · the island is not visible in the recording' : 'full screen with the cursor · MP4 in “Videos → Saar»'}</small></span>
+      <span class="grow"><b>${on ? 'Recording' : 'Screen recording'}</b><small>${on ? '<span data-b="recft"></span> · the island is not visible in the recording' : 'full screen with the cursor · MP4 in “Videos → Saar”'}</small></span>
       ${on ? '' : `<span class="rr-audio">${icon(S.recAudio ? 'volume' : 'mute', 15)}Sound<button class="switch ${S.recAudio ? 'on' : ''}" data-a="rec-audio" role="switch" aria-checked="${S.recAudio}" aria-label="Record system sound"><i></i></button></span>`}
       <button class="cap ${on ? '' : 'fill'}" data-a="${on ? 'rec-stop' : 'rec-start'}" ${S.recBusy ? 'disabled' : ''}>${icon(on ? 'stop' : 'rec', 16)}${S.recBusy ? 'Wait…' : on ? 'Stop' : 'Record'}</button>
     </div>${last}`;
@@ -762,10 +1261,11 @@ function recHTML() {
 listen('rec', (e) => {
   const p = e.payload || {};
   S.recBusy = false;
-  if (p.on) { S.rec = { at: Date.now(), audio: !!p.audio }; S.recLast = null; S.current = 'rec'; }
+  if (p.on) { S.rec = { at: Date.now(), audio: !!p.audio }; S.recLast = null; S.current = 'rec'; used('rec'); }
   else {
     S.rec = null; S.recLast = p.result || null;
     if (S.current === 'rec') S.current = null;
+    if (S.recLast && S.recLast.ok) markDone('rec', true);
     // Раскрытая карточка сразу показывает, что сохранилось и куда; свёрнутая — короткой всплывашкой.
     if (S.mode === 'open') { go('screen'); return; }
     if (S.recLast && S.recLast.ok) toast('check', 'Recording saved', fmt(S.recLast.secs * 1000), null);
@@ -774,42 +1274,50 @@ listen('rec', (e) => {
   render();
 });
 listen('snip', (e) => {
+  const sk = e.payload && e.payload.kind;
+  used(sk === 'tr' ? 'trscreen' : sk === 'ask' ? 'askscreen' : sk === 'color' ? 'color' : '');
+  if (e.payload && e.payload.kind === 'ask') {      // “Ask Claude”: снимок в буфере, окно Claude открывает сам Saar
+    invoke('note', { text: `ui ask ok=${e.payload.ok}` });
+    if (!e.payload.ok) toast('info', 'Screenshot failed', 'try again');
+    return;
+  }
+  if (e.payload && e.payload.kind === 'tr') {      // перевод показывается у самого текста — островок не раскрывается
+    S.snip = { ...e.payload, out: '', failed: false };
+    if (S.mode === 'open' && S.page === 'screen') render();
+    return;
+  }
   S.snip = e.payload; S.page = 'screen'; lastSig = '';
   const r = S.snip, image = r.kind === 'area' || r.kind === 'full';
-  if (image && r.ok) { if (S.mode !== 'compact') setMode('compact'); toast('check', 'Screenshot', 'in the clipboard'); }
+  if (image && r.ok) { if (S.mode !== 'compact') setMode('compact'); toast('check', 'Screenshot', 'in the clipboard'); markDone('shot'); }
   else if (S.mode !== 'open') setMode('open'); else render();
 });
 
-/* ---------- перевод ---------- */
-// Перевод через открытый сервис MyMemory (без ключа): кириллица → английский, всё остальное → русский.
-const LANG = { ru: 'Russian', en: 'English' };
-async function translate(text) {
-  const cyr = /[а-яёіїєґ]/i.test(text), from = cyr ? (/[іїєґ]/i.test(text) ? 'uk' : 'ru') : 'autodetect', to = cyr ? 'en' : 'ru';
-  // Сервис принимает до 500 символов за раз — режем по предложениям и строкам.
-  const parts = []; let cur = '';
-  text.split(/(?<=[.!?…\n])/).forEach((piece) => {
-    while (piece.length > 440) { if (cur) { parts.push(cur); cur = ''; } parts.push(piece.slice(0, 440)); piece = piece.slice(440); }
-    if ((cur + piece).length > 440) { parts.push(cur); cur = ''; }
-    cur += piece;
-  });
-  if (cur) parts.push(cur);
-  const out = [];
-  for (const part of parts) {
-    if (!part.trim()) { out.push(part); continue; }
-    const j = await (await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(part.trim())}&langpair=${from}|${to}`)).json();
-    if (Number(j.responseStatus) !== 200 || !j.responseData) throw new Error(j.responseDetails || 'no answer');
-    out.push(j.responseData.translatedText + (/\n$/.test(part) ? '\n' : ' '));
-  }
-  return [out.join('').trim(), to];
-}
+// Перевод с экрана готов (его показывает окно выделения) — запомнить для “Экрана”.
+listen('snip-tr', (e) => {
+  const p = e.payload || {};
+  if (!S.snip || S.snip.kind !== 'tr' || (S.snip.text || '').trim() !== p.src) return;
+  S.snip = { ...S.snip, out: p.out || '', failed: !!p.failed, to: p.to || 'ru' };
+  if (p.out && !p.failed) markDone('tr');
+  render();
+});
+// Скопировать из окна выделения: копирует островок — свой же текст он не примет за новое копирование.
+listen('snip-copy', (e) => {
+  const text = e.payload; if (!text) return;
+  ownCopy = text;
+  invoke('copy_text', { text }).then((ok) => invoke('note', { text: `snip copy ok=${ok} len=${text.length}` }));
+  toast('check', 'Copied', 'translation is in the clipboard');
+});
+
+/* ---------- translation ---------- */
+// Сам перевод (MyMemory, без ключа) и запасной Google Переводчик — в translate.js: им пользуется и окно выделения.
 async function translateText() {
   const text = S.text.trim(); if (!text || S.translating) return;
   S.translating = true; S.textDone = 'Translating…'; render();
   try {
     const [done, to] = await translate(text);
-    S.text = done; store.set('text', S.text); S.textDone = `Translated to ${LANG[to]}`;
+    S.text = done; store.set('text', S.text); S.textDone = `Translated to ${LANG[to]}`; markDone('tr');
   } catch (e) {
-    S.textDone = 'Translation failed: no connection or the service’s daily limit is used up';
+    S.textDone = 'Translation failed: ' + trWhy(e);
     invoke('note', { text: 'translate error ' + e });
   }
   S.translating = false;
@@ -902,36 +1410,1045 @@ document.addEventListener('pointerup', () => {
   if (S.media) { seekHold = Date.now() + 1500; lyrIdx = -2; invoke('media_seek', { ms: S.media.position_ms }); }
 });
 
+/* ---------- утро, вечер и “День в цифрах” ---------- */
+// Утром (при первом включении за день) островок тихо здоровается: погода, напоминания, заряд мыши, вчера.
+// Вечером — “День в цифрах”: сколько за компьютером, в играх и с музыкой. Считает сам Saar (sys/src/day.rs),
+// только на этом ПК. Никаких упрёков: только цифры и то, что было хорошего.
+let dayTest = false;    // проверка на GitHub (SAAR_DAY_TEST): утро сразу, вечер через 30 секунд
+// Проверка сценариев (SAAR_SCENE_TEST, в браузере ?scene): вечер наступает, когда его включили, и проходит за минуту;
+// подсказка жучка — после фокуса; для “игры” проверки (powershell.exe) заранее выбран Блокнот.
+let sceneTest = false, eveTestNight = false;
+// День начинается в 5:00, как в подсчёте у Saar: ночная игра — ещё вчерашний вечер.
+function dayKey(d = new Date()) { const x = new Date(d.getTime() - 5 * 3600e3); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; }
+const hm = (secs) => { const m = Math.round((secs || 0) / 60); return m < 1 ? 'under a minute' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}`; };
+const hmShort = (secs) => { const m = Math.round((secs || 0) / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' m' : ''}`; };
+const greet = (h = new Date().getHours()) => (h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : h >= 17 && h < 23 ? 'Good evening' : 'Hello');
+const topOfMap = (map, n = 3) => Object.entries(map || {}).sort((a, b) => b[1] - a[1]).slice(0, n);
+function todayReminders() {
+  const end = new Date(); end.setHours(23, 59, 59, 999);
+  return S.reminders.filter((r) => r.at <= end.getTime()).sort((a, b) => a.at - b.at);
+}
+function loadDays(then) {
+  if (!T) { if (then) then(); return; }
+  invoke('day_get', { n: 7 }).then((r) => {
+    if (!r) return;
+    S.days = r.days || []; S.dayOff = !!r.off;
+    // Сразу после запуска сводки от Saar ещё нет — взять сегодняшний день из списка.
+    const t = S.days.find((d) => d.date === r.today) || {};
+    if (!S.day) S.day = { date: r.today, pc: t.pc || 0, game: t.game || 0, music: t.music || 0, first: t.first || '', last: t.last || '', idle: 0, off: !!r.off };
+  }).catch(() => {}).finally(() => { render(); if (then) then(); });
+}
+// Один день из списка; сегодняшний — свежий, из последней сводки.
+function dayOf(key) {
+  const d = (S.days || []).find((x) => x.date === key);
+  if (S.day && S.day.date === key) return { games: {}, apps: {}, tracks: {}, done: {}, ...(d || {}), ...S.day };
+  return d || null;
+}
+function helloCheck(why) {
+  if (!S.helloOn || (isDemo && !dayTest)) return;
+  const now = new Date(), h = now.getHours(), key = dayKey(now);
+  if (!dayTest && (h < 5 || h >= 23)) return;                     // ночью не здороваемся
+  if (S.helloShown === key || (!dayTest && store.get('helloDay', '') === key)) return;
+  S.helloShown = key; store.set('helloDay', key);
+  invoke('note', { text: `hello why=${why} key=${key}` });
+  // Погода приходит через пару секунд после запуска — подождать её, но не дольше 12 секунд (города нет — не ждать).
+  const t0 = Date.now();
+  const wait = setInterval(() => {
+    if (!S.weather && S.city && Date.now() - t0 < 12000) return;
+    clearInterval(wait);
+    loadDays(() => {
+      notify('hello', 'sun', greet(), '', 40 * 60e3, true);
+      petMood = 'hello'; petUntil = Date.now() + 8000; showMood();
+      invoke('note', { text: `hello shown weather=${!!S.weather} reminders=${todayReminders().length} mouse=${!!(S.periph && S.periph.devices[0])} days=${(S.days || []).length}` });
+    });
+  }, 500);
+}
+function eveningCheck(timed) {
+  if (!S.eveOn || !S.day || S.dayOff || (isDemo && !dayTest) || (dayTest && !timed)) return;     // в проверке — только по своему таймеру, после привета
+  const h = new Date().getHours(), key = S.day.date;
+  if (!dayTest && !(h >= S.eveAt || h < 3)) return;
+  if (S.eveShown === key || (!dayTest && store.get('eveDay', '') === key)) return;
+  if (S.game || S.rec) return;                                                    // в игре и на записи не отвлекаем
+  if (!dayTest && (S.day.idle > 120 || S.day.pc < 20 * 60)) return;              // отошёл — подождём; почти не был — нечего подводить
+  S.eveShown = key; store.set('eveDay', key);
+  loadDays(() => {
+    notify('day', 'chart', 'Day in numbers', '', 45 * 60e3, true);
+    petMood = 'proud'; petUntil = Date.now() + 6000; showMood();
+    invoke('note', { text: `evening shown pc=${S.day.pc} game=${S.day.game} music=${S.day.music} days=${(S.days || []).length}` });
+  });
+}
+listen('day', (e) => {
+  const p = e.payload || {}, before = S.day && S.day.date;
+  S.day = p; S.dayOff = !!p.off;
+  if (before && before !== p.date) helloCheck('day');     // новый день начался, пока Saar работал
+  eveningCheck();
+  breakCheck();
+  hintCheck();
+  const cur = topOf(), k = cur && cur.kind === 'notice' && cur.n.key;
+  if (S.mode === 'open' && (S.page === 'day' || (!S.page && (k === 'day' || k === 'hello')))) loadDays();
+  render();
+});
+listen('hello', () => helloCheck('back'));
+// Сделанное за день: таймеры, вычеркнутые пункты, снимки, переводы, записи экрана.
+function markDone(what, proud) {
+  invoke('day_mark', { what });
+  if (proud) { petMood = 'proud'; petUntil = Date.now() + 2400; showMood(); }
+}
+
+// Неделя столбиками: высота — время за компьютером, тёплая часть снизу — игры.
+function weekChart(key) {
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const k = dayKey(new Date(Date.now() - i * 864e5));
+    days.push([k, dayOf(k)]);
+  }
+  const max = Math.max(3600, ...days.map(([, d]) => (d ? d.pc : 0)));
+  return `<div class="dw-wrap"><div class="dw" role="img" aria-label="Time at the computer this week">${days.map(([k, d]) => {
+    const pc = d ? d.pc : 0, game = d ? Math.min(d.game, pc) : 0, wd = new Date(k + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' });
+    return `<div class="dw-d ${k === key ? 'now' : ''}" title="${esc(wd)}: ${hm(pc)}${game ? ' · games ' + hm(game) : ''}"><div class="dw-bar"><i style="height:${(pc / max * 100).toFixed(1)}%"><u style="height:${pc ? (game / pc * 100).toFixed(1) : 0}%"></u></i></div><span>${esc(wd)}</span></div>`;
+  }).join('')}</div><div class="dw-key"><i></i>at the PC<i class="g"></i>of that, games</div></div>`;
+}
+const doneText = (done) => {
+  const parts = [['timer', ['timer', 'timers', 'timers']], ['todo', ['task', 'tasks', 'tasks']], ['shot', ['snip', 'snips', 'snips']], ['tr', ['translation', 'translations', 'translations']], ['rec', ['recording', 'recordings', 'recordings']], ['rest', ['break', 'breaks', 'breaks']], ['focus', ['focus session', 'focus sessions', 'focus sessions']]]
+    .filter(([k]) => done && done[k]).map(([k, w]) => `${done[k]}\u00a0${plural(done[k], w)}`);      // число и слово не разрываются
+  return parts;
+};
+// Claude рядом: день словами — те же цифры, что на карточке. Текст встаёт в поле чата, отправляет он сам
+// (и может стереть строки, которыми делиться не хочет). Сам Saar ничего никуда не отправляет.
+const TELL_TITLE = 'Opens a chat with Claude, the text about your day already typed in. You edit it and press send';
+function dayStory(key) {
+  const d = dayOf(key);
+  if (!d || d.pc < 60) return '';
+  const date = new Date(key + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const named = (map, n) => topOfMap(map, n).filter(([, s]) => s >= 60).map(([name, s]) => `${name} (${hm(s)})`).join(', ');
+  const games = named(d.games, 3), apps = named(d.apps, 4), song = topOfMap(d.tracks, 1)[0], done = doneText(d.done).map((x) => x.replace(/\u00a0/g, ' '));
+  const lines = [`at the computer ${hm(d.pc)}${d.first ? `, from ${d.first} to ${d.last}` : ''}`];
+  if (d.game >= 60) lines.push(`games ${hm(d.game)}${games ? ': ' + games : ''}`);
+  if (d.music >= 60) lines.push(`music ${hm(d.music)}${song ? `, mostly “${song[0]}”` : ''}`);
+  if (apps) lines.push(`most time: ${apps}`);
+  if (done.length) lines.push(`done: ${done.join(', ')}`);
+  return `Hi! Here’s how my day went, ${date} (counted by my island Saar):\n${lines.map((l) => '— ' + l).join('\n')}\nWhat do you make of my day? Let’s chat.`;
+}
+// Утро вместе с Claude: погода, напоминания на сегодня и вчерашний день; дальше он спросит, что главное.
+function morningStory() {
+  const w = S.weather, t = w && w.days[0], now = new Date();
+  const date = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const lines = [];
+  if (w) {
+    const rain = rainSoon(w), what = sky(w.code, w.day)[1];
+    lines.push(`weather${S.city ? ` (${S.city.name})` : ''}: now ${deg(w.t)}, ${what.charAt(0).toLowerCase() + what.slice(1)}${t ? `, daytime high ${deg(t.max)}` : ''}${rain ? ', ' + rain : ', dry for the next hours'}`);
+  }
+  const rems = todayReminders();
+  if (rems.length) lines.push(`reminders: ${rems.map((r) => `${clock(new Date(r.at))} ${r.text}`).join('; ')}`);
+  const y = dayOf(dayKey(new Date(Date.now() - 864e5)));
+  if (y && y.pc >= 60) lines.push(`yesterday at the computer ${hm(y.pc)}${y.game >= 60 ? `, of that, games ${hm(y.game)}` : ''}`);
+  return `${greet()}! Help me plan the day. Today is ${date}.${lines.length ? '\n' + lines.map((l) => '— ' + l).join('\n') : ''}\nAsk me what matters most today and let’s make a simple plan together.`;
+}
+// Open Claude с готовым текстом (адрес claude.ai/new?q= только подставляет его в поле).
+function tellClaude(text, why) {
+  const ai = AIS.find((a) => a[0] === 'claude');
+  invoke('quick_forget');      // фокус остаётся у окна Claude, а не у прежнего окна
+  invoke('note', { text: `claude ${why} len=${text.length}` });
+  petMood = 'love'; petUntil = Date.now() + 2400; showMood();
+  aiOpen(ai, text);
+}
+function pageDay(evening) {
+  if (S.dayOff) {
+    return `<div class="row"><div class="art">${icon('chart', 26)}</div><div class="grow"><div class="title">“Day in numbers” is off</div><div class="sub wrap">Saar isn’t counting anything now. Switch it on and it notices time at the computer, in games and with music. Only on this PC.</div></div></div>
+      <div class="buttons"><button class="cap fill grow" data-a="day-track">${icon('check', 16)}Turn on</button></div>`;
+  }
+  const key = (S.day && S.day.date) || dayKey(), d = dayOf(key);
+  if (!d || d.pc < 60) {
+    return `<div class="row"><div class="art">${icon('chart', 26)}</div><div class="grow"><div class="title">Nothing to count yet today</div><div class="sub wrap">Saar notices time at the computer, in games and with music by itself and sums the day up in the evening. Everything stays on this PC.</div></div></div>
+      ${weekChart(key)}`;
+  }
+  const date = new Date(key + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const game = topOfMap(d.games, 1)[0], song = topOfMap(d.tracks, 1)[0], apps = topOfMap(d.apps, 4), done = doneText(d.done);
+  const appMax = apps.length ? apps[0][1] : 1;
+  const tile = (ic, name, big, sub, two) => `<div class="tile still"><div class="t-top">${icon(ic, 22)}<span class="t-mid">${big}</span></div><div class="t-name">${name}</div><div class="t-sub${two ? ' two' : ''}">${sub}</div></div>`;
+  const mins = (secs) => (secs >= 60 ? hmShort(secs) : secs > 0 ? '<1 min' : '—');
+  return `
+    <div class="day-hero">
+      <div class="grow">
+        <div class="day-cap">${icon('calendar', 13)}${esc(date.charAt(0).toUpperCase() + date.slice(1))}</div>
+        <div class="day-big">${hm(d.pc)}</div>
+        <div class="sub">${icon('monitor', 14)}at the computer${d.first ? ` · ${esc(d.first)}–${esc(d.last)}` : ''}</div>
+      </div>
+      ${weekChart(key)}
+    </div>
+    <div class="tiles three">
+      ${tile('gamepad', 'Games', mins(d.game), game ? esc(game[0]) : 'no games today')}
+      ${tile('note', 'Music', mins(d.music), song ? `<span class="ell">${esc(song[0])}</span>` : 'quiet today')}
+      ${tile('check', 'Done', done.length ? String(Object.values(d.done).reduce((a, b) => a + b, 0)) : '—', done.length ? esc(done.join(' · ')) : 'timers, tasks, screenshots', done.length > 3)}
+    </div>
+    ${apps.length ? `<div class="day-apps"><div class="sect">${icon('grid', 13)}Most time</div>${apps.map(([name, secs]) => `<div class="da"><span class="da-n">${esc(name)}</span><span class="da-bar"><i style="width:${(secs / appMax * 100).toFixed(1)}%"></i></span><b>${hm(secs)}</b></div>`).join('')}</div>` : ''}
+`;
+}
+// Осадки скоро: “дождь через ~20 мин” или “Снег около 15:00”; сухо — пусто.
+function rainSoon(w) {
+  if (!w) return '';
+  if (w.rainIn != null) return `${w.t <= 0 ? 'snow' : 'rain'} in ~${w.rainIn} min`;
+  const wet = w.hours.find((x, i) => i > 0 && x.pp >= 60);
+  return wet ? `${sky(wet.code)[1]} around ${pad(wet.h)}:00` : '';
+}
+function pageHello(cur) {
+  const w = S.weather, now = new Date(), t = w && w.days[0];
+  const date = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const rain = rainSoon(w);
+  const weather = w
+    ? `<button class="hl-wx" data-a="page" data-v="weather" aria-label="Weather in detail">${icon(sky(w.code, w.day)[0], 30)}<b>${deg(w.t)}</b><small>${t ? `${icon('up', 12)}${deg(t.max)} ${icon('down', 12)}${deg(t.min)}` : sky(w.code, w.day)[1]}</small></button>` : '';
+  const rems = todayReminders();
+  const remTile = rems.length
+    ? `<button class="tile" data-a="page" data-v="note"><div class="t-top">${icon('bell', 22)}<span class="t-mid">${clock(new Date(rems[0].at))}</span></div><div class="t-name ell">${esc(rems[0].text)}</div><div class="t-sub">${rems.length > 1 ? `plus ${rems.length - 1} more today` : 'a reminder for today'}</div></button>`
+    : `<button class="tile" data-a="page" data-v="note"><div class="t-top">${icon('bell', 22)}</div><div class="t-name">No reminders</div><div class="t-sub">${icon('plus', 12)}add one in “Notes”</div></button>`;
+  const dev = S.periph && S.periph.devices[0], p = dev && periphPct(dev);
+  const devTile = dev
+    ? `<button class="tile ${periphTone(dev)}" data-a="page" data-v="control"><div class="t-top">${icon(kindIcon(dev.kind), 22)}<span class="t-mid">${p != null ? p + '%' : '—'}</span></div><div class="t-name ell">${esc(dev.name)}</div><div class="t-sub">${dev.charging ? 'charging' : p != null && p <= 20 ? 'charge it today' : dev.stale ? 'asleep' : 'enough charge'}</div></button>`
+    : S.upd.target ? `<button class="tile" data-a="page" data-v="settings"><div class="t-top">${icon('download', 22)}</div><div class="t-name">${esc(S.upd.target)} is out</div><div class="t-sub">“Update” in “Settings”</div></button>` : '';
+  const y = dayOf(dayKey(new Date(Date.now() - 864e5)));
+  const yTile = y && y.pc >= 60
+    ? `<button class="tile" data-a="page" data-v="day"><div class="t-top">${icon('chart', 22)}<span class="t-mid">${hmShort(y.pc)}</span></div><div class="t-name">Yesterday at the PC</div><div class="t-sub">${y.game >= 60 ? `games ${hm(y.game)}` : y.music >= 60 ? `music ${hm(y.music)}` : 'details in “Today”'}</div></button>`
+    : `<button class="tile" data-a="page" data-v="day"><div class="t-top">${icon('chart', 22)}</div><div class="t-name">Day in numbers</div><div class="t-sub">summary in the evening</div></button>`;
+  const tiles = [remTile, devTile, yTile].filter(Boolean);
+  return `
+    <div class="hl-top">
+      <div class="hl-bug">${bugIcon(44, 'hello')}</div>
+      <div class="grow"><div class="title">${esc(greet())}</div><div class="sub">${icon('calendar', 14)}${esc(date.charAt(0).toUpperCase() + date.slice(1))}${S.city && w ? ` · ${esc(S.city.name)}` : ''}</div>
+        ${rain ? `<div class="wx-soon wet">${icon(/снег/.test(rain) ? 'snow' : 'rain', 14)}${esc(rain)}</div>` : w ? `<div class="wx-soon">${icon('check', 14)}${sky(w.code, w.day)[1]}, dry for the next hours</div>` : ''}</div>
+      ${weather}
+    </div>
+    <div class="tiles ${tiles.length === 3 ? 'three' : 'two'}">${tiles.join('')}</div>
+    <div class="buttons"><button class="cap claude grow" data-a="claude-plan" data-v="${cur.id}" title="Opens a chat with Claude, weather and reminders already typed in. You edit it and press send">${bugIcon(22, 'hello')}Plan the day with Claude</button>
+      <button class="cap" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}Have a good day</button></div>`;
+}
+function dayFoot() {
+  if (S.dayOff) return '';
+  const ask = S.confirm === 'day-clear', d = dayOf((S.day && S.day.date) || dayKey());
+  return `<div class="buttons tight"><span class="hint grow" title="Saar never sends these numbers anywhere. Claude sees the day only if you press “Tell Claude” and send it">${icon('lock', 13)}Only on this PC</span>
+    ${d && d.pc >= 60 ? `<button class="cap small claude" data-a="claude-day" title="${TELL_TITLE}">${bugIcon(18, 'happy')}Tell Claude</button>` : ''}
+    <button class="cap small" data-a="day-track">${icon('pause', 14)}Stop counting</button>
+    <button class="cap small ${ask ? 'ask' : ''}" data-a="day-clear">${icon('trash', 14)}${ask ? 'Erase everything?' : 'Erase'}</button></div>`;
+}
+// Строка на “Главной”: сколько сегодня за компьютером; нажатие — “День в цифрах”.
+function dayRow() {
+  const d = S.day;
+  if (!d || S.dayOff || d.pc < 60) return '';
+  const bits = [d.game >= 60 ? `games ${hmShort(d.game)}` : '', d.music >= 60 ? `music ${hmShort(d.music)}` : ''].filter(Boolean);
+  return `<button class="devrow dayrow" data-a="page" data-v="day">${icon('chart', 16)}<span class="grow">At the PC today <b>${hmShort(d.pc)}</b>${bits.length ? ' · ' + bits.join(' · ') : ''}</span>${icon('chev', 14)}</button>`;
+}
+
+/* ---------- перерывы ---------- */
+// Долго за компьютером без перерыва (перерыв — 5 минут без мыши и клавиатуры) — жучок потягивается и мягко зовёт размяться.
+// В игре, на записи экрана, в звонке и в кино на весь экран молчит. Никогда не упрекает: только предложение и совет.
+const REST_TIPS = [
+  'Stand up and stretch: arms up, then to the sides',
+  'Look out of the window for twenty seconds — the best rest for your eyes',
+  'Drink some water — keep a glass nearby',
+  'Loosen your neck and shoulders: slow circles both ways',
+  'Walk around the room for a couple of minutes',
+  'Close your eyes for half a minute and just breathe',
+];
+const BREAK_EVERY = [30, 45, 60, 90];
+let restAt = 0, restTip = 0, breakTest = false;      // раньше этого времени снова не звать; проверка на GitHub — через 2,5 минуты
+function breakCheck() {
+  const d = S.day;
+  if (!S.breakOn || !d || d.streak == null || (isDemo && !breakTest)) return;
+  if (S.game || S.rec || S.callApp || d.film || focusNow()) return;          // игра, запись, звонок, кино, фокус — не время
+  if (S.timers.some((t) => t.rest && !t.done) || S.notices.some((n) => n.key === 'rest')) return;
+  if (store.get('restSkip', '') === dayKey()) return;                         // “Не сегодня”
+  const every = breakTest ? 150 : S.breakEvery * 60;
+  if (d.streak < every || Date.now() < restAt) return;
+  restAt = Date.now() + every * 1000;                                         // не ответил — следующий раз через столько же
+  restTip = (restTip + 1 + Math.floor(Math.random() * 3)) % REST_TIPS.length;
+  notify('rest', 'clock', 'Time to stretch', '', 20 * 60e3, true);
+  petMood = 'stretch'; petUntil = Date.now() + 9000; showMood();
+  invoke('note', { text: `rest shown streak=${d.streak} every=${every}` });
+}
+function pageRest(cur) {
+  const d = S.day || {};
+  return `
+    <div class="row">
+      <div class="art bug-art">${bugIcon(40, 'stretch')}</div>
+      <div class="grow"><div class="title">Already ${hm(d.streak)} at the computer</div><div class="sub wrap">${icon('info', 14)}${esc(REST_TIPS[restTip])}</div></div>
+    </div>
+    <div class="buttons">
+      <button class="cap fill grow" data-a="rest-go" data-v="${cur.id}">${icon('timer', 16)}Take 5 minutes</button>
+      <button class="cap" data-a="rest-later" data-v="${cur.id}">${icon('clock', 16)}In 15 minutes</button>
+      <button class="cap" data-a="rest-skip" data-v="${cur.id}">Not today</button>
+      <button class="tab" data-a="page" data-v="settings" aria-label="Set up breaks" title="Set up breaks">${icon('gear')}</button>
+    </div>`;
+}
+function startBreak(min) {
+  addTimer(min, 'Break');
+  const t = S.timers[S.timers.length - 1]; if (t) { t.rest = true; saveTimers(); }
+  S.notices = S.notices.filter((n) => n.key !== 'rest');
+  markDone('rest', true);
+  petMood = 'stretch'; petUntil = Date.now() + 6000;
+  setMode('compact'); render();
+}
+
+/* ---------- сообщения из мессенджеров ---------- */
+// То, что Windows показал уведомлением (Telegram, WhatsApp, Discord, почта, браузер), — коротко в капсуле:
+// 12 секунд впереди, потом ждёт кружком рядом. Текст живёт только в памяти Saar и никуда не уходит.
+// В игре и на записи экрана — молча в список.
+function msgAgo(at) { const m = Math.round((Date.now() - at) / 60e3); return m < 1 ? 'now' : m < 60 ? `${m} min` : clock(new Date(at)); }
+function pageMsgs(cur) {
+  const list = S.msgs.slice(0, 5);
+  if (!list.length) return `<div class="row"><div class="art">${icon('bell', 26)}</div><div class="grow"><div class="title">No messages</div><div class="sub">What you read in the notification centre disappears here too</div></div></div>
+    <div class="buttons"><button class="cap fill grow" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}Got it</button></div>`;
+  const rows = list.map((m) => `<button class="msg" data-a="msg-open" data-v="${m.id}">
+      ${m.logo ? `<img src="${m.logo}" alt="">` : `<span class="mono">${esc((m.app || '?').slice(0, 1))}</span>`}
+      <span class="grow"><b>${esc(m.title || m.app)}</b><small>${esc(m.app)} · ${msgAgo(m.at)}</small>${m.body ? `<span class="msg-text">${esc(m.body)}</span>` : ''}</span>
+      ${icon('chev', 14)}</button>`).join('');
+  const top = list[0];
+  return `<div class="msgs">${rows}</div>
+    ${S.msgs.length > list.length ? `<div class="hint pad">${icon('info', 13)}and ${S.msgs.length - list.length} more — all in the Windows notification centre</div>` : ''}
+    <div class="buttons">
+      <button class="cap fill grow" data-a="msg-read" data-v="${cur.id}">${icon('check', 16)}Mark as read</button>
+      <button class="cap" data-a="msg-mute" data-v="${esc(top.aumid)}" title="Don’t show messages from this app in the island any more">${icon('eyeoff', 16)}Mute ${esc(top.app.length > 18 ? top.app.slice(0, 18) + '…' : top.app)}</button>
+      <button class="tab" data-a="page" data-v="settings" aria-label="Set up messages" title="Set up messages">${icon('gear')}</button>
+    </div>`;
+}
+function msgSub() {
+  if (!S.msgOn) return 'Telegram, WhatsApp, Discord, mail — anything Windows shows as a notification · text stays in memory only';
+  const a = S.msgAccess || '';
+  if (a === 'allowed') return 'on · quiet in games and while recording · text stays in memory and goes nowhere';
+  if (a === 'denied') return 'Windows doesn’t give access · press “Settings” and turn on “Notification access” for apps';
+  if (a === 'unspecified') return 'Windows is asking for permission — answer in its window';
+  if (a.startsWith('error')) return 'this Windows doesn’t let Saar read notifications (' + a.replace('error ', '') + ')';
+  return 'switching on…';
+}
+function msgEnable(on) {
+  S.msgOn = on; store.set('msgOn', on);
+  if (!on) { S.msgs = []; S.notices = S.notices.filter((n) => n.key !== 'msg'); }
+  invoke('toasts_enable', { on }).then((a) => { S.msgAccess = a || ''; invoke('note', { text: `msg enable on=${on} access=${S.msgAccess}` }); render(); }).catch(() => {});
+  render();
+}
+listen('toast', (e) => {
+  const m = e.payload; if (!m || S.msgMute.includes(m.aumid)) return;
+  S.msgs = [m, ...S.msgs.filter((x) => x.id !== m.id)].slice(0, 30);
+  const why = holdWhy();      // игра, запись, фокус, созвон — молча в список; потом одной строкой
+  if (why) { S.held++; invoke('note', { text: `msg held why=${why} n=${S.held} app=${m.app}` }); render(); return; }
+  notify('msg', 'bell', m.title || m.app, m.body || '', 30 * 60e3, true);
+  invoke('note', { text: `msg shown app=${m.app} count=${S.msgs.length}` });
+});
+listen('toast-gone', (e) => {
+  const gone = e.payload || [];
+  S.msgs = S.msgs.filter((m) => !gone.includes(m.id));
+  if (!S.msgs.length) S.notices = S.notices.filter((n) => n.key !== 'msg');
+  render();
+});
+listen('toasts-access', (e) => { S.msgAccess = e.payload || ''; invoke('note', { text: 'msg access ' + S.msgAccess }); render(); });
+
+/* ---------- сценарии (0.31) ---------- */
+// Что Saar делает сам, без похода в меню (его просьба 21.12 “автоматизировать некоторые функции”):
+// игра — закрыть выбранное для этой игры и вернуть после; вечер — яркость мониторов после заката, утром как было;
+// фокус — таймер, при котором сообщения ждут до конца и молчит сам Windows; созвон — микрофон занят: островок маленький.
+const saveScenes = () => store.set('scenes', S.sc);
+const appLabel = (name) => String(name || '').replace(/\.exe$/i, '');
+const closedNames = (list) => (list || []).map((c) => c.title || appLabel(c.name)).join(', ');      // “Google Chrome, Discord”
+const msgsWord = (n) => `${n} ${plural(n, ['message', 'messages', 'messages'])}`;
+const waitMsgs = (n) => `${msgsWord(n)} waiting`;
+const focusNow = () => S.timers.find((t) => t.focus && !t.done && t.end);
+// Держит микрофон, но это не созвон: сам Windows (службы, голосовой ввод, страница “Звук”), видеокарта (повтор игры, шумоподавление),
+// программы мыши, клавиатуры и звука, изменение голоса, запись и монтаж. Ещё — голосовой чат самой игры и то, что он отметил сам.
+const MIC_TOOLS = new RegExp(`^(${[
+  'svchost|rundll32|dllhost|explorer|bcastdvr|igfx|speech|voiceaccess|immersivecontrolpanel|cbs$|core$',
+  'nv|rtx|amd|radeon',
+  'lghub|lcore|logi|razer|steelseries|icue|corsair|ngenuity|hyperx|armoury|asus|elgato|wavelink|stream ?deck|nahimic|sonic|realtek|rtk|dolby|waves',
+  'voicemod|voicemeeter|clownfish|krisp|audiorelay',
+  'obs(32|64)?$|streamlabs|xsplit|medal|overwolf|outplayed|bandicam|sharex|audacity|adobe|afterfx|resolve|capcut|windowssoundrecorder|windowscamera|screensketch|snippingtool',
+].join('|')})`, 'i');
+const callOk = (a) => !S.callSkip.includes(a) && !MIC_TOOLS.test(a) && a.toLowerCase() !== appLabel(S.gameExe).toLowerCase();
+const callNow = () => !!(S.sc.call && !S.game && S.callApp && S.micAt && Date.now() - S.micAt >= 4000);
+// Почему сообщения сейчас ждут (в капсулу не выходят, копятся в список): игра, запись экрана, фокус, созвон.
+function holdWhy() {
+  if (S.game) return 'game';
+  if (S.rec) return 'rec';
+  if (S.sc.focus && focusNow()) return 'focus';
+  if (callNow()) return 'call';
+  return '';
+}
+const HOLD_TEXT = { game: 'during the game', rec: 'while recording', focus: 'during focus', call: 'during the call' };
+// Ждать кончилось — пришедшее за это время одной тихой строкой (после игры и записи — при сценарии “Игра”).
+function holdEnd(why) {
+  const n = Math.min(S.held, S.msgs.length);
+  S.held = 0;
+  if (!n || ((why === 'game' || why === 'rec') && !S.sc.game)) return;
+  notify('msg', 'bell', `${msgsWord(n)} ${HOLD_TEXT[why] || ''}`.trim(), '', 30 * 60e3, true, { held: why });
+  invoke('note', { text: `msg summary why=${why} n=${n}` });
+}
+
+// Созвон: программа держит микрофон 4 секунды — островок сжимается до значка и времени; закончился — коротко, сколько длился.
+// Играет музыка — впереди она, а созвон ждёт кружком рядом; замолчала — снова маленький созвон.
+let callWas = false, musicWas = false, silentAt = 0;
+function callTick() {
+  const apps = S.mic.apps || [];
+  const app = S.callApp && apps.includes(S.callApp) && callOk(S.callApp) ? S.callApp : apps.find(callOk) || '';      // пока держит — другие её не сменяют
+  if (app !== S.callApp) { S.callApp = app; S.micAt = app ? Date.now() : 0; S.mic.app = app || apps[0] || null; }
+  const playing = !!(S.media && S.media.playing);
+  if (playing) silentAt = 0; else if (!silentAt) silentAt = Date.now();
+  const music = playing || Date.now() - silentAt < 3000;      // между песнями плеер на миг молчит
+  const on = callNow();
+  if (on && callWas && music !== musicWas && S.mode !== 'open' && S.current === (music ? 'call' : 'media')) {
+    S.current = music ? 'media' : 'call';
+    flow(1200);
+  }
+  musicWas = music;
+  if (on === callWas) return;
+  callWas = on;
+  if (on) {
+    S.callAt = S.micAt;
+    const cur = topOf();
+    if (S.mode === 'open') { /* смотрит в карточку — не подменять её */ }
+    else if (playing) { if (!cur || cur.kind === 'call') S.current = 'media'; }
+    else if (!cur || !['alarm', 'rec'].includes(cur.kind)) S.current = 'call';
+    invoke('note', { text: `scene call start app=${app} music=${playing}` });
+    flow(1200);
+  } else {
+    const min = (Date.now() - (S.callAt || Date.now())) / 60e3;
+    if (S.current === 'call') S.current = null;
+    invoke('note', { text: `scene call end min=${min.toFixed(1)} held=${S.held}` });
+    if (min >= 0.5 && !S.held) toast('mic', 'Call ended', durText(Math.max(1, Math.round(min))), null);
+    flow(1200);
+  }
+}
+
+// Игра: при запуске закрыть выбранное для этой игры (и включить высокую производительность, если выбрано).
+// Закрываю по-хорошему, как крестиком: спросила про сохранение — остаётся открытой. Игра закрылась совсем
+// (а не Alt+Tab) — схема питания возвращается сама, программы — одной кнопкой, браузер — с теми же вкладками.
+const gameSave = () => store.set('gameSess', S.gameSess);
+function gameStart(exe, pid) {
+  if (!S.sc.game || !exe) return;
+  if (S.gameSess && S.gameSess.exe === exe) { if (pid) { S.gameSess.pid = pid; gameSave(); } return; }      // та же игра после Alt+Tab
+  const carry = S.gameSess ? gameEnd('next') : [];      // сразу другая игра: закрытое перед прошлой вернётся после этой
+  const names = (S.gameClose[exe] || []).slice();
+  if (!names.length && !S.gamePower && !carry.length) { invoke('note', { text: `scene game start exe=${exe} nothing to do` }); return; }
+  const g = S.gameSess = { exe, pid: pid || 0, at: Date.now(), closed: carry, left: [], plan: null };
+  gameSave();
+  invoke('note', { text: `scene game start exe=${exe} pid=${g.pid} close=${names.join(',') || '-'} power=${S.gamePower}` });
+  if (names.length) {
+    invoke('close_apps', { names }).then((list) => {
+      const got = list || (T ? [] : names.map((name) => ({ name, path: name, closed: true })));
+      const to = S.gameSess || g;      // пока закрывались, игру могли закрыть или запустить другую
+      to.closed = [...to.closed, ...got.filter((c) => c.closed && !to.closed.some((x) => x.name === c.name))];
+      to.left = got.filter((c) => !c.closed);
+      invoke('note', { text: `scene game closed ${to.closed.map((c) => c.name).join(',') || '-'} left=${to.left.map((c) => c.name).join(',') || '-'}` });
+      if (S.gameSess) gameSave(); else gameOffer(g);
+      render();
+    }).catch(() => {});
+  }
+  if (S.gamePower) {
+    invoke('power_get').then((guid) => { g.plan = guid || ''; if (S.gameSess === g) gameSave(); return invoke('power_plan', { high: true }); })
+      .then((ok) => { if (ok) S.perf = true; }).catch(() => {});
+  }
+}
+let gameAsk = false;
+function gameWatch() {
+  const g = S.gameSess;
+  if (!g || S.game || gameAsk || !T) return;
+  gameAsk = true;
+  invoke('game_alive', { pid: g.pid, exe: g.exe }).then((alive) => {
+    gameAsk = false;
+    if (alive === false && S.gameSess === g) gameEnd('exit');
+  }).catch(() => { gameAsk = false; });
+}
+function gameEnd(why) {
+  const g = S.gameSess;
+  if (!g) return [];
+  S.gameSess = null; gameSave();
+  if (g.plan != null) {
+    (g.plan ? invoke('power_set', { guid: g.plan }) : invoke('power_plan', { high: false })).catch(() => {});
+    S.perf = false;
+  }
+  invoke('note', { text: `scene game end why=${why} exe=${g.exe} min=${Math.round((Date.now() - g.at) / 60e3)} back=${g.closed.map((c) => c.name).join(',') || '-'} plan=${g.plan == null ? '-' : g.plan || 'balanced'}` });
+  if (why === 'next') return g.closed;
+  gameOffer(g);
+  return [];
+}
+// Предложить вернуть закрытое перед игрой (если прошлое предложение ещё висит — вместе с ним).
+function gameOffer(g) {
+  const old = S.notices.some((n) => n.key === 'game-over') ? S.gameBack || [] : [];
+  const back = [...g.closed.filter((c) => c.path), ...old.filter((c) => !g.closed.some((x) => x.name === c.name))];
+  if (!back.length) return;
+  S.gameBack = back;
+  const names = closedNames(back);
+  notify('game-over', 'gamepad', `Game closed · ${gameName(g.exe)}`, `Bring back ${names}?`, 30 * 60e3, true,
+    { plan: g.plan != null, left: closedNames(g.left) });
+  // Рядом — капля “Вернуть”: одно нажатие, не раскрывая карточку. Только что из игры — подождёт подольше обычной.
+  const n = S.notices.find((x) => x.key === 'game-over');
+  if (n && S.current === n.id) offer('game', [{ id: 'back', text: 'Bring back', label: `Bring back ${names}`, run: () => actions['game-back'](n.id) }], null, 12e3);
+}
+function pageGameOver(cur) {
+  const back = S.gameBack || [], left = cur.n.left;
+  return `
+    <div class="row">
+      <div class="art">${icon('gamepad', 26)}</div>
+      <div class="grow"><div class="title">${esc(cur.n.title)}</div><div class="sub wrap">closed before the game: ${esc(closedNames(back))}${left ? ` · still open: ${esc(left)} — it seems to ask about saving` : ''}${cur.n.plan ? ' · the power plan is back to normal' : ''}</div></div>
+    </div>
+    <div class="buttons">
+      <button class="cap fill grow" data-a="game-back" data-v="${cur.id}">${icon('restart', 16)}Bring back ${back.length === 1 ? esc(closedNames(back)) : 'the apps'}</button>
+      <button class="cap" data-a="dismiss" data-v="${cur.id}">No need</button>
+    </div>`;
+}
+
+// Вечер: после заката, но не раньше 18:00 (или в выбранный час), яркость мониторов за 20 минут плавно уходит к выбранной;
+// утром (на рассвете, но не позже 8:00) — как было днём. Двигал яркость сам — до утра Saar её не трогает.
+// Идёт игра или он отошёл — подождать: команда монитору может дёрнуть кадр или разбудить погасший экран.
+// Мониторы без DDC/CI яркость по кабелю не меняют — тогда вечер молчит.
+const EVE_BRI = [30, 40, 50, 60, 70];
+const EVE_FROM = ['sun', 19, 20, 21, 22];
+let EVE_RAMP = 20 * 60e3;
+// Восход и закат по широте и долготе (приближение NOAA, точность пара минут) — если погоды нет.
+function sunCalc(lat, lon, d) {
+  const rad = Math.PI / 180, y = d.getFullYear(), base = Date.UTC(y, d.getMonth(), d.getDate());
+  const day = Math.round((base - Date.UTC(y, 0, 1)) / 864e5) + 1;
+  const g = (2 * Math.PI / 365) * (day - 1 + 0.5);
+  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const cosH = Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(decl)) - Math.tan(lat * rad) * Math.tan(decl);
+  if (cosH > 1 || cosH < -1) return null;          // полярная ночь или полярный день
+  const ha = Math.acos(cosH) / rad, noon = 720 - 4 * lon - eq;
+  return { rise: new Date(base + (noon - 4 * ha) * 60e3), set: new Date(base + (noon + 4 * ha) * 60e3) };
+}
+function sunToday(d = new Date()) {
+  const w = S.weather;
+  if (w && w.rise && w.set && new Date(w.set).toDateString() === d.toDateString()) return { rise: new Date(w.rise), set: new Date(w.set) };
+  const s = S.city && S.city.lat != null ? sunCalc(S.city.lat, S.city.lon, d) : null;
+  if (s) return s;
+  const at = (h) => { const x = new Date(d); x.setHours(h, 0, 0, 0); return x; };
+  return { rise: at(7), set: at(19) };
+}
+// Когда сегодня начинается вечер и когда утром вернуть дневную яркость. Зимой темнеет к трём часам дня — это ещё не вечер.
+function eveWindow(d = new Date()) {
+  const sun = sunToday(d), start = new Date(d), morning = new Date(d), bySun = S.eveFrom === 'sun';
+  start.setHours(bySun ? 18 : S.eveFrom, 0, 0, 0);
+  const sunset = bySun && sun.set > start;
+  if (sunset) start.setTime(sun.set.getTime());
+  morning.setHours(8, 0, 0, 0);
+  if (sun.rise < morning) morning.setTime(Math.max(sun.rise.getTime(), new Date(d).setHours(5, 0, 0, 0)));
+  return { start, morning, sunset };
+}
+const eveNight = (d = new Date()) => { const w = eveWindow(d); return d >= w.start || d < w.morning; };
+// Какой это вечер: ночью после полуночи — всё ещё вчерашний.
+const eveKey = (d = new Date()) => { const x = new Date(d); if (d < eveWindow(d).morning) x.setDate(x.getDate() - 1); return x.toDateString(); };
+const eveSave = () => store.set('eve', S.eve);
+const eveTol = (m) => Math.max(3, Math.ceil(100 / (m.levels || 100)));      // у некоторых мониторов всего десяток ступеней
+let eveAt = 0, eveBusy = false, eveTries = 0, eveNext = 0;
+function eveningTick(force) {
+  if (!force && Date.now() - eveAt < 30e3) return;
+  eveAt = Date.now();
+  if (eveBusy || (isDemo && !sceneTest)) return;
+  const e = S.eve, night = sceneTest ? eveTestNight : eveNight();
+  if (!S.sc.evening) { if (e && e.on) eveRestore('off', force); return; }
+  if (!force && (S.game || (S.day && S.day.idle > 300 && !S.day.film))) return;
+  if (night && !(e && e.on && e.key === eveKey())) eveBegin(0);
+  else if (!night && e && e.on) eveRestore(new Date().getHours() < 12 ? 'morning' : 'day', force);
+  else if (night && e && e.on && e.none) { if (e.tries < 3 && Date.now() - e.at > 10 * 60e3) eveBegin(e.tries + 1); }      // монитор мог спать — спросить ещё
+  else if (night && e && e.on && !e.manual && !e.done) eveStep();
+}
+function eveBegin(tries) {
+  eveBusy = true;
+  loadScreens(() => {
+    eveBusy = false; eveTries = 0; eveNext = 0;
+    const list = S.screens || [], prev = S.eve, day = {}, from = {};
+    list.forEach((m) => {
+      // Прошлый вечер так и не вернули (утром компьютер был выключен) — дневная яркость та, что запомнили тогда.
+      day[m.index] = prev && prev.on && prev.last && prev.last[m.index] != null && prev.day[m.index] != null ? prev.day[m.index] : m.percent;
+      from[m.index] = m.percent;
+    });
+    S.eve = { on: true, key: eveKey(), at: Date.now(), step: Date.now(), day, from, last: {}, manual: false, none: !list.length, tries, done: false, to: S.eveBri };
+    // Вчерашнее не вернули — утром вернуть всё равно, даже если сегодня убавлять нечего.
+    list.forEach((m) => { if (day[m.index] !== m.percent) S.eve.last[m.index] = m.percent; });
+    eveSave();
+    invoke('note', { text: `scene evening start screens=${list.length} from=${JSON.stringify(from)} to=${S.eveBri}` });
+    if (!list.length) { render(); return; }
+    if (!list.some((m) => m.percent > S.eveBri)) { S.eve.done = true; eveSave(); render(); return; }
+    if (!store.get('eveTold', false)) {
+      store.set('eveTold', true);
+      notify('eve-first', 'moon', 'Evening: dimming the screen', `smoothly to ${S.eveBri} % over 20 minutes, day level returns in the morning`, 20 * 60e3, true);
+    } else toast('moon', 'Evening', `brightness smoothly to ${S.eveBri} %`, null);
+    eveStep();
+  });
+}
+function eveStep() {
+  const e = S.eve;
+  if (!e || eveBusy) return;
+  eveBusy = true;
+  // Сначала — что мониторы показывают сейчас: яркость поменяли руками (кнопки на мониторе) — до утра не трогаем.
+  loadScreens(() => {
+    eveBusy = false;
+    if (S.eve !== e || !e.on || !S.screens || !S.screens.length) return;      // монитор погас — продолжим, когда ответит
+    // Пока играл, отошёл или компьютер спал, убавлять было нельзя: продолжить с того же места, а не скачком.
+    const now = Date.now(), gap = now - (e.step || e.at);
+    if (gap > 90e3) e.at += gap - 30e3;
+    e.step = now;
+    const p = Math.min(1, (now - e.at) / EVE_RAMP);
+    for (const m of S.screens) {
+      const was = e.last[m.index];
+      if (was != null && Math.abs(m.percent - was) > eveTol(m)) {
+        e.manual = true; eveSave();
+        invoke('note', { text: `scene evening manual screen=${m.index} now=${m.percent} set=${was}` });
+        render(); return;
+      }
+      const from = e.from[m.index];
+      if (from == null) continue;
+      const want = Math.round(from + (Math.min(from, e.to) - from) * p);
+      if (want !== (was == null ? from : was)) { invoke('screen_set', { index: m.index, percent: want }); e.last[m.index] = want; m.percent = want; }
+    }
+    if (p >= 1) { e.done = true; invoke('note', { text: `scene evening done to=${e.to}` }); }
+    eveSave(); render();
+  });
+}
+// Вернуть дневную яркость и проверить, что монитор послушался: сразу после включения он может ещё не отвечать.
+// Не вышло — пробуем снова (первые 10 минут часто, потом редко): иначе вечерняя яркость осталась бы “дневной”.
+function eveRestore(why, force) {
+  const e = S.eve;
+  if (!e || eveBusy || (!force && Date.now() < eveNext)) return;
+  const last = e.last || {}, back = Object.keys(last).filter((i) => e.day && e.day[i] != null), was = Object.fromEntries(back.map((i) => [i, e.day[i]]));
+  const done = (text) => {
+    S.eve = { on: false, key: e.key }; eveTries = 0; eveNext = 0;
+    eveSave();
+    invoke('note', { text: `scene evening end why=${why} back=${JSON.stringify(was)}${text}` });
+    if (back.length) toast('sun', why === 'morning' ? 'Morning' : 'Brightness', 'back to day level', null);
+    render();
+  };
+  if (!back.length) return done('');
+  eveBusy = true;
+  back.forEach((i) => invoke('screen_set', { index: Number(i), percent: e.day[i] }));
+  (S.screens || []).forEach((m) => { if (back.includes(String(m.index))) m.percent = e.day[m.index]; });
+  setTimeout(() => loadScreens(() => {
+    eveBusy = false;
+    if (S.eve !== e) return;
+    eveTries++;
+    back.forEach((i) => {
+      const m = (S.screens || []).find((x) => x.index === Number(i));
+      if (m && (Math.abs(m.percent - e.day[i]) <= eveTol(m) || eveTries >= 3)) delete last[i];
+    });
+    if (!Object.keys(last).length) return done(` tries=${eveTries}`);
+    eveNext = Date.now() + (eveTries < 20 ? 25e3 : 10 * 60e3);
+    invoke('note', { text: `scene evening back wait=${Object.keys(last).join(',')} tries=${eveTries}` });
+    eveSave(); render();
+  }), T ? 2500 : 300);
+}
+// Яркость двигают руками (ползунок, “яркость N” в строке) — вечер до утра не вмешивается.
+function eveManual() { if (S.eve && S.eve.on && !S.eve.manual) { S.eve.manual = true; eveSave(); invoke('note', { text: 'scene evening manual ui' }); } }
+
+// Фокус — тихо и в самом Windows: на время таймера Saar включает “Не беспокоить” (сообщения не выскакивают в углу экрана,
+// а копятся в “Центре уведомлений”), потом возвращает как было. Включил его сам — не трогаю.
+let quietWas = null, quietBusy = false, quietTries = 0;
+function quietTick() {
+  if (!T || isDemo || quietBusy) return;
+  const want = !!(S.sc.focus && focusNow());
+  if (want === quietWas) return;
+  const ours = !!store.get('quietOn', false);      // включали ещё до перезапуска Saar
+  if (!want && !ours) { quietWas = want; return; }
+  quietBusy = true;
+  invoke(want ? 'quiet_on' : 'quiet_off', { ours }).then((mine) => {
+    store.set('quietOn', want && !!mine);
+    S.quietErr = ''; quietTries = 0; quietWas = want; quietBusy = false;
+    invoke('note', { text: `scene focus quiet=${want ? (mine ? 'on' : 'already') : 'off'}` });
+    render();
+  }).catch((e) => {
+    // Недокументированная часть Windows: не вышло включить — фокус работает и так; выключить — пробуем ещё.
+    S.quietErr = want ? String(e || 'error') : '';
+    invoke('note', { text: `scene focus quiet want=${want} error=${e}` });
+    if (want || ++quietTries >= 5) { quietWas = want; quietTries = 0; quietBusy = false; } else setTimeout(() => { quietBusy = false; }, 10e3);
+    render();
+  });
+}
+// Фокус: обычный таймер, но пока он идёт, сообщения ждут; кончился — жучок зовёт размяться, пришедшее — одной строкой.
+function startFocus(min) {
+  min = Math.max(1, Math.min(240, Math.round(Number(min) || 50)));
+  addTimer(min, 'Focus');
+  const t = S.timers[S.timers.length - 1];
+  if (t) { t.focus = true; saveTimers(); }
+  used('focus');
+  invoke('note', { text: `scene focus start min=${min} hold=${S.sc.focus}` });
+  if (S.mode === 'open') setMode('compact');
+  toast('focus', `Focus ${min} min`, S.sc.focus ? 'messages will wait' : '', null);
+  render();
+}
+function pageFocusEnd(cur) {
+  const t = cur.t, n = Math.min(t.got || 0, S.msgs.length);
+  return `
+    <div class="row">
+      <div class="art bug-art">${bugIcon(40, 'stretch')}</div>
+      <div class="grow"><div class="title">Focus finished · ${durText(Math.round(t.total / 60000))}</div><div class="sub">${icon('bell', 14)}${n ? `while you worked, you got ${msgsWord(n)}` : 'no messages came'} · time to stretch</div></div>
+    </div>
+    <div class="buttons">
+      <button class="cap fill grow" data-a="focus-rest" data-v="${cur.id}">${icon('timer', 16)}Take 5 minutes</button>
+      <button class="cap" data-a="focus-more" data-v="${cur.id}">${icon('focus', 16)}25 more min</button>
+      ${n ? `<button class="cap" data-a="focus-msgs" data-v="${cur.id}">${icon('bell', 16)}Messages</button>` : ''}
+      <button class="cap" data-a="remove" data-v="${cur.id}">Done</button>
+    </div>`;
+}
+function pageCall() {
+  return `
+    <div class="row">
+      <div class="art">${icon(S.mic.muted ? 'micoff' : 'mic', 26)}</div>
+      <div class="grow"><div class="title">Call${S.callApp ? ' · ' + esc(S.callApp) : ''}</div><div class="sub">${icon('bell', 14)}${S.held ? `${waitMsgs(S.held)} — I’ll show them after` : 'messages wait until it ends'}</div></div>
+      <div class="big" data-b="callt"></div>
+    </div>
+    <div class="buttons">
+      <button class="cap fill grow" data-a="mic-toggle">${icon(S.mic.muted ? 'mic' : 'micoff', 16)}${S.mic.muted ? 'Unmute' : 'Mute microphone'}</button>
+      <button class="cap" data-a="call-skip" title="${esc(S.callApp)} holds the microphone all the time — stop counting it as a call">Not a call</button>
+      <button class="cap" data-a="page" data-v="scenes">${icon('wand', 16)}Scenes</button>
+    </div>`;
+}
+
+// Раз в 0,5 с: начался или кончился созвон, ждут ли сообщения, не закрылась ли игра (раз в 3 с), вечер (раз в 30 с).
+let holdWas = '', gameAt = 0;
+function sceneTick() {
+  callTick();
+  quietTick();
+  const why = holdWhy();
+  if (why !== holdWas) {
+    const was = holdWas;
+    holdWas = why; S.hold = why;
+    if (was) holdEnd(was);
+    if (why) invoke('note', { text: `msg hold why=${why}` });
+  }
+  if (Date.now() - gameAt >= 3000) { gameAt = Date.now(); gameWatch(); }
+  eveningTick();
+}
+
+// Страница “Сценарии” (Система → Сценарии): четыре карточки — что происходит само и как это настроить.
+function pageScenes() {
+  const sw = (id, name) => `<button class="switch ${S.sc[id] ? 'on' : ''}" data-a="scene" data-v="${id}" role="switch" aria-checked="${!!S.sc[id]}" aria-label="Scene “${name}”"><i></i></button>`;
+  const card = (id, ic, name, text, state, acts) => `<div class="scene ${S.sc[id] ? 'on' : ''}">
+      <div class="sc-top"><span class="sc-ic">${icon(ic, 19)}</span><b>${name}</b><span class="grow"></span>${sw(id, name)}</div>
+      <div class="sc-text">${text}</div>
+      <div class="sc-state">${esc(state)}</div>
+      ${acts ? `<div class="sc-acts">${acts}</div>` : ''}
+    </div>`;
+  const g = S.gameSess, exe = S.gameExe, picked = exe ? S.gameClose[exe] || [] : [];
+  const gameState = !S.gameOn ? 'game mode is off — turn it on in “Game”'
+    : g ? `now playing ${gameName(g.exe)}${g.closed.length ? ' · closed: ' + closedNames(g.closed) : ''}${g.left.length ? ' · still open: ' + closedNames(g.left) : ''}`
+    : S.game ? `now playing ${gameName(exe)}`
+    : exe ? (picked.length ? `${gameName(exe)}: close ${picked.map(appLabel).join(', ')}` : `${gameName(exe)}: choose what to close in “Game”`)
+    : 'start a game once — Saar remembers it';
+  const e = S.eve, w = eveWindow(), night = sceneTest ? eveTestNight : eveNight();
+  const eveState = S.screens && !S.screens.length ? 'the monitor doesn’t answer over its cable (DDC/CI) — can’t change the brightness from here'
+    : night && e && e.on && !e.none ? (e.manual ? 'you set the brightness today — I leave it until morning'
+      : `it’s evening · brightness ${!e.done ? (S.game ? 'dims after the game' : 'dimming') : Object.keys(e.last || {}).length ? e.to + ' %' : `already no higher than ${e.to} %`} · day level again at ${clock(w.morning)}`)
+    : `today from ${clock(w.start)}${w.sunset ? ' (sunset)' : ''} · day level again at ${clock(w.morning)}`;
+  const f = focusNow();
+  const focusState = (f ? `running · ${durText(Math.max(1, Math.round(leftOf(f) / 60000)))} left${S.hold === 'focus' && S.held ? ' · ' + waitMsgs(S.held) : ''}`
+    : 'a button below, or type “focus 50” in the Alt+Space bar') + (S.quietErr ? ' · couldn’t silence the notifications of Windows itself' : '');
+  const skip = S.callSkip.length ? ` · not a call: ${S.callSkip.join(', ')}` : '';
+  const callState = (callNow() ? `now · ${S.callApp}${S.held ? ' · ' + waitMsgs(S.held) : ''}` : S.mic.app ? `microphone in use: ${S.mic.app}` : 'starts by itself when an app switches the microphone on') + skip;
+  const eveFrom = S.eveFrom === 'sun' ? 'after sunset' : `from ${S.eveFrom}:00`;
+  return `
+    <div class="scenes">
+      ${card('game', 'gamepad', 'Game', 'Closes the apps you chose, messages wait; one button brings everything back', gameState,
+        `<button class="cap small" data-a="page" data-v="game">${icon('sliders', 14)}What to close</button>`)}
+      ${card('evening', 'moon', 'Evening', `Monitor brightness ${eveFrom} smoothly to ${S.eveBri}\u00a0%, back to day level in the morning`, eveState,
+        `<button class="cap small" data-a="eve-bri" aria-label="How dim">${icon('sun', 14)}${S.eveBri} %</button><button class="cap small" data-a="eve-from" aria-label="When to start">${icon('sunset', 14)}${S.eveFrom === 'sun' ? 'After sunset' : `From ${S.eveFrom}:00`}</button>`)}
+      ${card('focus', 'focus', 'Focus', 'While the timer runs, messages wait and Windows itself stays silent; then the bug asks you to stretch', focusState,
+        f ? `<button class="cap small" data-a="tab" data-v="${f.id}">${icon('timer', 14)}Open the timer</button>` : [25, 50, 90].map((m) => `<button class="cap small" data-a="focus-start" data-v="${m}">${icon('focus', 14)}${m} min</button>`).join(''))}
+      ${card('call', 'mic', 'Call', 'Microphone in use — the island shrinks to an icon and messages wait inside until the end', callState, S.callSkip.length ? `<button class="cap small" data-a="call-unskip">${icon('restart', 14)}Count all apps</button>` : '')}
+    </div>
+    <div class="hint pad">${icon('info', 13)}Scenes run by themselves. Whatever came during a game, focus or a call shows up later in one line.</div>`;
+}
+
+// Игра: что закрывать перед этой игрой (отмечается в списке “Кто нагружает компьютер”) и схема питания на время игры.
+function gameSceneHTML() {
+  if (!S.sc.game) return '';
+  const exe = S.gameExe, name = gameName(exe), picked = exe ? S.gameClose[exe] || [] : [];
+  const chips = picked.map((n) => `<button class="cap small" data-a="game-pick" data-v="${esc(n)}" aria-label="Don’t close ${esc(appLabel(n))}">${esc(appLabel(n))}${icon('x', 13)}</button>`).join('');
+  return `
+    <div class="sect">${icon('wand', 13)}Scene “Game”${exe ? ' · ' + esc(name) : ''}</div>
+    ${exe ? `<div class="set">${icon('x', 18)}<span class="grow">${picked.length ? `Closed when you start ${esc(name)}` : `What to close when you start ${esc(name)}`}<small>${picked.length ? 'like pressing ×: if an app asks about saving, it stays open; one button brings them back after the game' : 'tick them in the list below with “When gaming”'}</small></span></div>${chips ? `<div class="chips">${chips}</div>` : ''}`
+      : `<div class="hint pad">${icon('info', 13)}Start a game once — Saar remembers it, and you can choose here what to close before it</div>`}`;
+}
+
+/* ---------- подсказки жучка (0.31) ---------- */
+// Не чаще раза в день жучок показывает одну функцию, которой ты ещё не пользовался. Знакомое не повторяет, выключается.
+function used(key) {
+  if (!key || S.used[key]) return;
+  S.used[key] = Date.now(); store.set('used', S.used);
+}
+const HINTS = [
+  { id: 'quick', used: 'quick', ic: 'search', title: 'Alt + Space — the quick bar', text: 'Timers, maths, translation, apps and “claude …” straight from the keyboard. Type “?” to see everything it can do', try: 'Open the bar', run: () => quickOpen('?') },
+  { id: 'scenes', used: 'scenes', ic: 'wand', title: 'Scenes: Saar adapts by itself', text: 'Game, evening, focus and call — what Saar does without you. See them and switch them off in “System”', try: 'Take a look', run: () => { go('scenes'); setMode('open'); } },
+  { id: 'focus', used: 'focus', ic: 'focus', title: 'Focus: messages will wait', text: 'Type “focus 50” in the bar — the island stays out of the way until the timer ends, then I’ll ask you to stretch', try: 'Focus for 25 minutes', run: () => startFocus(25) },
+  { id: 'trscreen', used: 'trscreen', ic: 'translate', title: 'Ctrl + Alt + T — translation right on the screen', text: 'Select text in any language — the translation appears next to it, Enter copies it', try: 'Try it', run: () => invoke('snip_start', { mode: 'tr' }) },
+  { id: 'askscreen', used: 'askscreen', ic: 'spark', title: 'Ask me about a piece of the screen', text: 'Type “claude screen” in the bar and select with the mouse — Ctrl+V pastes the screenshot into the chat', try: 'Try it', run: () => invoke('snip_start', { mode: 'ask' }) },
+  { id: 'wheel', used: 'wheel', ic: 'up', title: 'Mouse wheel over the island', text: 'Down opens it, up collapses and hides it, sideways flips through tasks' },
+  { id: 'color', used: 'color', ic: 'pipette', title: 'Colour picker: any colour on the screen', text: '“Screen” → “Colour picker”: point at any pixel and its HEX is in the clipboard', try: 'Try it', run: () => invoke('snip_start', { mode: 'color' }) },
+  { id: 'qr', used: 'qr', ic: 'qr', title: 'Send a link to your phone', text: 'Copy a link — the drop next to the island offers a QR code: point your phone camera at it' },
+  { id: 'remind', used: 'remind', ic: 'bell', title: 'Reminders in plain words', text: '“remind me at 18:00 to call” or “remind me in 20 min to turn off the stove” — in the Alt+Space bar', try: 'Write one', run: () => quickOpen('remind me ') },
+  { id: 'shelf', used: 'shelf', ic: 'tray', title: 'Shelf: files at hand', text: 'Drop a file on the island, then drag it from the shelf into any chat or folder', try: 'Open the shelf', run: () => { go('shelf'); setMode('open'); } },
+  { id: 'rec', used: 'rec', ic: 'rec', title: 'Screen recording with sound', text: '“Screen” → “Recording”: an MP4 in “Videos → Saar”; the island itself stays out of it', try: 'Open “Screen”', run: () => { go('screen'); setMode('open'); } },
+  { id: 'money', used: 'calc', ic: 'gauge', title: 'Maths and currencies in the bar', text: '“15% of 2400”, “100 usd”, “2*(3+4)” — the answer is instant, Enter copies it', try: 'Try it', run: () => quickOpen('100 usd') },
+];
+// Чем уже пользовался раньше (до подсказок): переводы и записи из “Дня в цифрах”, полка, напоминания, строка.
+function usedBefore() {
+  const done = {};
+  (S.days || []).forEach((d) => Object.entries(d.done || {}).forEach(([k, v]) => { done[k] = (done[k] || 0) + v; }));
+  if (done.tr) used('trscreen');
+  if (done.rec) used('rec');
+  if (S.shelf.length) used('shelf');
+  if (S.reminders.length) used('remind');
+  if (Object.keys(S.appUse || {}).length) used('quick');
+}
+function hintCheck() {
+  if (!S.hintsOn || ((isDemo || selftest) && !sceneTest)) return;
+  const d = S.day, h = new Date().getHours(), key = dayKey();
+  // Проверка: одна подсказка сразу после первого фокуса. Обычно — раз в день, с 10 до 22, после 15 минут за компьютером и пока он здесь.
+  if (sceneTest ? !S.used.focus || S.hintsSeen.length : store.get('hintDay', '') === key || h < 10 || h >= 22 || !d || d.pc < 15 * 60 || d.idle > 60) return;
+  // Не перебивать: игра, запись, ждущие сообщения, сработавший таймер, капля, сообщение в капсуле.
+  if (S.game || S.rec || S.mode !== 'compact' || holdWhy() || S.notices.some((n) => !n.quiet || S.current === n.id) || S.timers.some((t) => t.done) || S.drop || S.toast) return;
+  if (!sceneTest) usedBefore();
+  const hint = HINTS.find((x) => !S.used[x.used] && !S.hintsSeen.includes(x.id));
+  if (!hint) return;
+  store.set('hintDay', key);
+  S.hintsSeen = [...S.hintsSeen, hint.id]; store.set('hintsSeen', S.hintsSeen);
+  S.hint = hint;
+  notify('hint', 'spark', hint.title, hint.text, 3 * 60e3, true);
+  petMood = 'curious'; petUntil = Date.now() + 6000; showMood();
+  invoke('note', { text: `hint shown ${hint.id}` });
+}
+function pageHint(cur) {
+  const h = S.hint && S.hint.title === cur.n.title ? S.hint : HINTS.find((x) => x.title === cur.n.title) || {};
+  return `
+    <div class="row">
+      <div class="art bug-art">${bugIcon(40, 'curious')}</div>
+      <div class="grow"><div class="title">${esc(cur.n.title)}</div><div class="sub wrap">${esc(cur.n.text || '')}</div></div>
+    </div>
+    <div class="buttons">
+      ${h.try ? `<button class="cap fill grow" data-a="hint-try" data-v="${cur.id}">${icon(h.ic || 'spark', 16)}${esc(h.try)}</button>` : ''}
+      <button class="cap ${h.try ? '' : 'fill grow'}" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}Got it</button>
+      <button class="cap" data-a="hints-off" data-v="${cur.id}">Stop tips</button>
+    </div>`;
+}
+
+/* ---------- карточка по ситуации (0.31) ---------- */
+// Раскрыл островок — он уже на нужном: срочное и выбранное — своя страница, как раньше; только что скопировал
+// или снял экран — действия с этим; идёт игра — “Игра”; первый раз за вечер — итоги дня; иначе “Главная”.
+// “Только что” — у снимка полторы минуты, у ссылки, цвета, суммы и чужого языка — 45 с, у простого текста — 20 с:
+// его копируют весь день, и островок не должен каждый раз открываться на нём.
+const FRESH_FOR = { image: 90e3, text: 20e3 };
+const freshHot = (f) => !!f && Date.now() - f.at < (FRESH_FOR[f.kind] || 45e3);
+function freshSet(kind, data) { S.fresh = { kind, at: Date.now(), ...data }; }
+function freshNow() {
+  const f = S.fresh;
+  if (!f || Date.now() - f.at > 3 * 60e3) return null;
+  const same = f.kind === 'image' ? S.clipLast === 'image' && S.clipImgs[0] && S.clipImgs[0].id === f.id : S.clipLast === 'text' && S.clips[0] === f.src;
+  return same ? f : null;      // уже скопировал другое — это не свежее
+}
+function situation() {
+  const list = stack(), cur = topOf(list), fresh = freshNow();
+  const picked = cur && (cur.kind === 'alarm' || cur.kind === 'rec' || cur.kind === 'call' || (cur.kind === 'notice' && (!cur.n.quiet || S.current === cur.id)));
+  if (picked) return [null, cur.kind];
+  if (freshHot(fresh)) return ['fresh', fresh.kind];
+  if (cur && (cur.kind === 'timer' || cur.kind === 'dl' || (cur.kind === 'media' && S.media && S.media.playing))) return [null, cur.kind];
+  if (S.game) return ['game', 'game'];
+  const h = new Date().getHours();
+  if (S.eveOn && !S.dayOff && S.day && S.day.pc >= 20 * 60 && (h >= S.eveAt || h < 3) && store.get('dayOpen', '') !== S.day.date && (!isDemo || dayTest)) return ['day', 'evening'];
+  return [null, cur ? cur.kind : 'home'];
+}
+function openCard(how) {
+  if (S.mode === 'open') return;
+  const [page, why] = situation();
+  if (page) go(page);
+  setMode('open');
+  invoke('note', { text: `open how=${how} page=${page || pageOf(topOf())} why=${why}` });
+}
+function pageFresh() {
+  const f = freshNow();
+  if (!f) return pageClip();      // свежее устарело или скопировал другое — просто буфер
+  const img = f.kind === 'image' && S.clipImgs[0];
+  const one = String(f.src || '').replace(/\s+/g, ' ').trim();
+  const ago = Math.round((Date.now() - f.at) / 60e3);
+  const art = img ? `<img class="art fresh-img" src="${img.url}" alt="">` : f.hex ? `<div class="art tipcolor" style="background:${f.hex}"></div>` : `<div class="art">${icon(f.ic || 'clip', 26)}</div>`;
+  const title = img ? 'Screenshot in the clipboard' : f.title || (f.kind === 'link' ? 'Link in the clipboard' : 'Copied');
+  const sub = img ? `${img.w}×${img.h}${f.text ? ' · there is text on it' : ''}` : cut(one, 150);
+  const acts = f.acts.map((a, i) => `<button class="cap ${i ? '' : 'fill grow'}" data-a="fresh" data-v="${esc(a.id)}">${a.text ? `<b>${esc(a.text)}</b>` : icon(a.ic, 16)}${esc(a.text ? a.label.replace(/^Copy\s*/, '') : a.label)}</button>`).join('');
+  return `
+    <div class="row">${art}<div class="grow"><div class="title">${esc(title)}</div><div class="sub wrap">${esc(sub)}</div></div></div>
+    <div class="buttons wrap">${acts}</div>
+    <div class="hint pad">${icon('clock', 13)}${ago < 1 ? 'just now' : `${ago} min ago`} · the card opened here because you just ${img ? 'took a screenshot' : 'copied it'} · “Home” is the first tab above</div>`;
+}
+
+// Быстрая строка с готовым текстом (из подсказки жучка, из “?”).
+function quickOpen(text) {
+  loadApps();
+  if (S.mode !== 'open') setMode('open');
+  go('home');
+  typingOn = false; typing(true);
+  setTimeout(() => {
+    const el = $('#ask'); if (!el) return;
+    el.focus();
+    if (text != null) { el.value = text; el.setSelectionRange(text.length, text.length); } else el.select();
+    askShow();
+  }, 60);
+}
+// “?” в строке: что она умеет — примеры кнопками, нажал — пример в строке.
+const QUICK_HELP = [
+  ['timer', 'timer 25', 'timer 25'], ['focus', 'focus 50', 'focus 50', 'messages wait'], ['bell', 'remind me at 18:00 to call', 'remind me at 18:00 …'],
+  ['gauge', '15% of 2400', '15% of 2400'], ['gauge', '100 usd in eur', '100 usd in eur'], ['translate', 'translate good morning', 'translate good morning'],
+  ['crop', 'translate', 'translate', 'from the screen'], ['spark', 'claude ', 'claude …', 'a question for Claude'], ['crop', 'claude screen', 'claude screen'],
+  ['sun', 'brightness 40', 'brightness 40'], ['volume', 'volume 30', 'volume 30'], ['clock', 'break', 'break', '5 minutes'], ['open', 'telegram', 'telegram', 'open an app'],
+];
+
+/* ---------- загрузки из браузера ---------- */
+// Пока браузер качает в “Загрузки” — имя, размер и скорость в капсуле; готово — “Открыть”, “Показать в папке”, “На полку”.
+listen('downloads', (e) => {
+  const list = e.payload || [];
+  const fresh = list.filter((d) => !S.dls.some((x) => x.id === d.id));
+  S.dls = list;
+  if (fresh.length && !S.game) {
+    const cur = topOf();
+    if (!cur || cur.kind === 'media' || cur.kind === 'dl') S.current = 'dl' + fresh[0].id;      // музыку можно подвинуть, таймер и запись — нет
+    invoke('note', { text: `dl shown ${fresh.map((d) => d.name || '?').join(', ')}` });
+  }
+  render();
+});
+listen('download-done', (e) => {
+  const f = e.payload || {};
+  S.dls = S.dls.filter((d) => d.id !== f.id);
+  if (S.current === 'dl' + f.id) S.current = null;
+  notify('dl' + f.id, 'download', 'Downloaded', f.name, 15 * 60e3, true, { file: f });
+  shelfThumb(f.path);
+  invoke('note', { text: `dl done ui name=${f.name}` });
+  // Рядом с “Загружено” — капля: открыть, показать в папке, на полку (те же кнопки есть и в карточке).
+  const n = S.notices.find((x) => x.key === 'dl' + f.id);
+  if (n && S.current === n.id) {
+    offer('dl' + f.id, [
+      { id: 'open', ic: 'open', label: 'Open', run: () => actions['dl-open'](n.id) },
+      { id: 'folder', ic: 'folder', label: 'Show in folder', run: () => actions['dl-folder'](f.path) },
+      { id: 'shelf', ic: 'tray', label: 'To the shelf', run: () => actions['dl-shelf'](n.id) },
+    ]);
+  }
+  render();
+});
+listen('download-gone', (e) => { S.dls = S.dls.filter((d) => d.id !== e.payload); if (S.current === 'dl' + e.payload) S.current = null; render(); });
+
+/* ---------- язык ввода и Caps Lock ---------- */
+listen('kbd', (e) => {
+  const k = e.payload || {};
+  S.kbd = k;
+  if (!k.show || S.game) return;
+  if (k.show === 'caps') toast('keyboard', k.caps ? 'Caps Lock on' : 'Caps Lock off', k.caps ? 'ABC' : 'abc', null, true);
+  else toast('keyboard', k.name || 'Input language', k.short, null, true);
+});
+
 /* ---------- настроение жучка ---------- */
 // Жучок не меняет лицо случайно: настроение — это то, что сейчас происходит.
-let lastMood = '', petUntil = 0, petMood = 'love', lastTouch = Date.now();
+let lastMood = '', lastLook = 0, petUntil = 0, petMood = 'love', lastTouch = Date.now(), lookX = 0, lookAt = 0;
 function bugMood() {
   const now = Date.now();
-  if (now < petUntil) return petMood;                                                  // его только что нажали
-  if (S.timers.some((t) => t.done) || S.notices.some((n) => now - (n.at || 0) < 9000)) return 'surprised';
+  if (now < petUntil) return petMood;                                                  // нажали, погладили, сделал дело, утро
+  if (S.timers.some((t) => t.done) || S.notices.some((n) => now - (n.at || 0) < 9000 && n.key !== 'hello' && n.key !== 'day')) return 'surprised';
   if (S.media && S.media.playing) return 'happy';                                      // играет музыка
   if (S.mini.id === 'claude') return 'curious';                                        // открыт Claude — наблюдает
   if (S.timers.length) return 'think';                                                 // считает таймер
+  const h = new Date().getHours();
+  if (h >= 1 && h < 5) return Math.floor(now / 1000) % 40 < 3 ? 'yawn' : 'sleepy';     // после часа ночи зевает — и никогда не ворчит
   if (now - lastTouch > 5 * 60e3) return 'sleepy';                                     // давно не трогали
   return 'calm';
 }
 function showMood() {
   const mood = bugMood();
-  if (mood === lastMood) return;
-  lastMood = mood;
-  buddy.innerHTML = bugIcon(22, mood);
+  if (lookX && Date.now() - lookAt > 3000) lookX = 0;                                  // курсор ушёл — снова смотрит прямо
+  if (mood === lastMood && lookX === lastLook) return;
+  const changed = mood !== lastMood, sleepy = (m) => m === 'yawn' || m === 'sleepy';
+  const quiet = sleepy(mood) && sleepy(lastMood);
+  lastMood = mood; lastLook = lookX;
+  buddy.innerHTML = bugIcon(22, mood, [1, 0], lookX);
+  if (!changed) return;
   try { if (T && T.event.emit) T.event.emit('mood', mood); } catch {}
-  invoke('note', { text: 'mood=' + mood });
+  if (!quiet) invoke('note', { text: 'mood=' + mood });
 }
-['click', 'wheel', 'mousemove'].forEach((ev) => document.addEventListener(ev, () => { lastTouch = Date.now(); }, true));
+['click', 'wheel', 'mousemove'].forEach((ev) => document.addEventListener(ev, () => {
+  // Вернулся после перерыва — жучок машет: рад видеть.
+  if (Date.now() - lastTouch > 5 * 60e3 && Date.now() > petUntil) { petMood = 'hello'; petUntil = Date.now() + 2400; }
+  lastTouch = Date.now();
+}, true));
+// Жучок следит глазами за курсором над островком.
+document.addEventListener('mousemove', (e) => {
+  const r = buddy.getBoundingClientRect();
+  if (!r.width) return;
+  const cx = r.left + r.width / 2, dx = e.clientX > cx + 30 ? 1 : e.clientX < cx - 30 ? -1 : 0;
+  lookAt = Date.now();
+  if (dx !== lookX) { lookX = dx; showMood(); }
+}, true);
+// Погладить: подержать курсор на жучке — он влюблённо жмурится.
+let petTimer;
+buddy.addEventListener('mouseenter', () => { clearTimeout(petTimer); petTimer = setTimeout(() => { petMood = 'love'; petUntil = Date.now() + 2400; showMood(); }, 1200); });
+buddy.addEventListener('mouseleave', () => clearTimeout(petTimer));
+
+/* ---------- обновление в одно нажатие ---------- */
+// Saar сам раз в 6 часов спрашивает GitHub о новой версии. Найденную показывает один раз сообщением,
+// дальше она ждёт в “Настройках”. Скачивается и ставится только по нажатию “Обновить”.
+const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+const whatsNew = (notes) => firstLine(notes).replace(/^Saar\s+v?[\d.]+\s*:\s*/i, '');
+let updLogged = '';
+listen('update', (e) => {
+  const p = e.payload || {};
+  S.upd = { ...S.upd, ...p };
+  if (p.state !== 'error') S.upd.error = '';
+  if (p.state === 'available') S.upd.target = p.version;   // есть что ставить
+  if (p.state === 'latest') S.upd.target = '';
+  if (p.state === 'available' && p.version !== S.updSeen) {
+    S.updSeen = p.version; store.set('updSeen', p.version);
+    if (S.game) S.updLater = true;    // в игре не отвлекать — покажу, когда игра закончится
+    else updNotice();
+  }
+  const line = `${p.state} ${p.version || ''}${p.error ? ' ' + p.error : ''}`;
+  if (p.state !== 'download' && line !== updLogged) { updLogged = line; invoke('note', { text: 'update ' + line }); }
+  render();
+});
+function updNotice() {
+  S.updLater = false;
+  const news = whatsNew(S.upd.notes);
+  notify('update', 'download', `New version ${S.upd.version}`, news ? news.charAt(0).toUpperCase() + news.slice(1) : 'Saar update', 3600e3, true);
+}
+function updStatus() {
+  const u = S.upd, news = whatsNew(u.notes);
+  if (u.state === 'checking') return 'Checking for a new version…';
+  if (u.state === 'latest') return 'This is the latest version';
+  if (u.state === 'available') return `New version ${u.version}` + (news ? ` · ${news}` : '');
+  if (u.state === 'download') return `Downloading ${u.version}… ${u.pct || 0}%`;
+  if (u.state === 'install') return 'Installing — Saar restarts by itself in a few seconds';
+  if (u.state === 'error') return u.error === 'rec' ? 'Stop the screen recording first' : u.error === 'none' ? 'No new version found — check again' : `Didn’t work: ${u.error}`;
+  return 'Saar checks for updates every 6 hours';
+}
+// Кнопка: “Обновить”, когда есть что ставить; “Проверить” — в остальное время.
+function updButton(big) {
+  const u = S.upd, going = u.state === 'download' || u.state === 'install';
+  const ready = u.state === 'available' || (u.state === 'error' && u.target && u.error !== 'none');
+  if (going || ready) {
+    const label = u.state === 'install' ? 'Installing…' : going ? `Downloading ${u.pct || 0}%` : 'Update';
+    return `<button class="cap ${big ? 'fill grow' : 'small fill'} upd-go" data-a="update-install" ${going ? 'disabled' : ''}>${icon('download', big ? 16 : 14)}${label}</button>`;
+  }
+  return `<button class="cap small" data-a="update-check" ${u.state === 'checking' ? 'disabled' : ''}>${icon('restart', 14)}${u.state === 'checking' ? 'Checking…' : 'Check'}</button>`;
+}
+const updBar = () => (S.upd.state === 'download' || S.upd.state === 'install' ? `<div class="upd-bar"><i style="width:${S.upd.state === 'install' ? 100 : S.upd.pct || 0}%"></i></div>` : '');
 
 /* ---------- важные сообщения ---------- */
 const told = {};
-function notify(key, ic, title, text, ttl = 10 * 60e3) {
+function notify(key, ic, title, text, ttl = 10 * 60e3, quiet = false, extra = null) {
   S.notices = S.notices.filter((n) => n.key !== key);
-  const n = { id: 'n' + Date.now(), key, ic, title, text, at: Date.now(), until: Date.now() + ttl };
-  S.notices.push(n); S.current = n.id; S.page = null;
-  if (S.mode === 'hidden' && !(S.game && key !== 'gpu')) setMode('compact');      // в игре пробивается только перегрев
+  const n = { id: 'n' + Date.now(), key, ic, title, text, at: Date.now(), until: Date.now() + ttl, quiet, prev: S.current, ...(extra || {}) };
+  S.notices.push(n);
+  if (!(quiet && S.mode === 'open')) { S.current = n.id; S.page = null; }   // тихое сообщение не перебивает открытую карточку
+  if (!quiet && S.mode === 'hidden' && !(S.game && key !== 'gpu')) setMode('compact');      // в игре пробивается только перегрев
+  if (quiet) setTimeout(() => { if (S.current === n.id) quietYield(); }, 12e3);
+  render();
+}
+// Идёт живое: запись, таймер, играющая музыка.
+const liveOf = (list = stack()) => list.find((a) => a.kind === 'rec' || a.kind === 'call' || a.kind === 'alarm' || a.kind === 'timer' || (a.kind === 'media' && S.media.playing));
+// Тихое сообщение (привет, итоги дня, обновление) показывается 12 с, потом отдаёт капсулу живому и ждёт кружком рядом.
+function quietYield() {
+  const list = stack(), cur = topOf(list);
+  if (S.mode === 'open' || !cur || cur.kind !== 'notice' || !cur.n.quiet) return;
+  const back = list.find((a) => a.id === cur.n.prev), live = back && back === liveOf([back]) ? back : liveOf();     // вернуться к тому, что было впереди
+  if (!live) return;
+  S.current = live.id;
+  invoke('note', { text: `notice yield key=${cur.n.key} to=${live.kind}` });
   render();
 }
 function watchStats(s) {
@@ -951,12 +2468,14 @@ function watchStats(s) {
 function stack() {
   const notices = S.notices.map((n) => ({ id: n.id, kind: 'notice', n }));
   const timers = [...S.timers].sort((a, b) => (b.done - a.done) || (leftOf(a) - leftOf(b)));
-  const list = [...notices, ...(S.rec ? [{ id: 'rec', kind: 'rec' }] : []), ...timers.map((t) => ({ id: t.id, kind: t.done ? 'alarm' : 'timer', t }))];
+  const list = [...notices, ...(S.rec ? [{ id: 'rec', kind: 'rec' }] : []), ...(callNow() ? [{ id: 'call', kind: 'call' }] : []), ...timers.map((t) => ({ id: t.id, kind: t.done ? 'alarm' : 'timer', t }))];
+  S.dls.forEach((d) => list.push({ id: 'dl' + d.id, kind: 'dl', d }));
   if (S.media) list.push({ id: 'media', kind: 'media' });
   return list;
 }
 function topOf(list = stack()) {
-  return list.find((a) => a.id === S.current) || list[0] || null;
+  // Без явного выбора тихие сообщения уступают остальному: они ждут кружком рядом.
+  return list.find((a) => a.id === S.current) || list.find((a) => !(a.kind === 'notice' && a.n.quiet)) || list[0] || null;
 }
 function nextOf(list, cur) {
   if (list.length < 2 || !cur) return null;
@@ -965,13 +2484,16 @@ function nextOf(list, cur) {
 function progressOf(a) {
   if (!a) return 0;
   if (a.kind === 'alarm') return 1;
-  if (a.kind === 'notice' || a.kind === 'rec') return 0;
+  if (a.kind === 'notice' || a.kind === 'rec' || a.kind === 'call') return 0;
   if (a.kind === 'timer') return 1 - leftOf(a.t) / a.t.total;
   return S.media && S.media.duration_ms ? S.media.position_ms / S.media.duration_ms : 0;
 }
-const colorOf = (kind) => (kind === 'media' ? 'var(--media)' : kind === 'alarm' || kind === 'rec' ? 'var(--alarm)' : kind === 'notice' ? 'var(--system)' : 'var(--timer)');
-const iconOf = (a, size) => (a.kind === 'rec' ? icon('rec', size) : a.kind === 'media' ? (S.art ? `<img src="${S.art}" alt="">` : icon('note', size)) : icon(a.kind === 'alarm' ? 'bell' : a.kind === 'notice' ? a.n.ic : 'timer', size));
-const nameOf = (a) => (a.kind === 'rec' ? 'Screen recording' : a.kind === 'media' ? 'Music' : a.kind === 'notice' ? a.n.title : a.t.name);
+const colorOf = (kind) => (kind === 'media' ? 'var(--media)' : kind === 'alarm' || kind === 'rec' ? 'var(--alarm)' : kind === 'notice' || kind === 'dl' || kind === 'call' ? 'var(--system)' : 'var(--timer)');
+const msgLogo = (m) => (m && m.logo ? `<img class="c-art" src="${m.logo}" alt="">` : '');
+const iconOf = (a, size) => (a.kind === 'rec' ? icon('rec', size) : a.kind === 'call' ? icon(S.mic.muted ? 'micoff' : 'mic', size) : a.kind === 'media' ? (S.art ? `<img src="${S.art}" alt="">` : icon('note', size))
+  : a.kind === 'dl' ? icon('download', size) : a.kind === 'notice' && a.n.key === 'msg' && S.msgs[0] && S.msgs[0].logo ? `<img src="${S.msgs[0].logo}" alt="">`
+  : icon(a.kind === 'alarm' ? 'bell' : a.kind === 'notice' ? a.n.ic : a.t.focus ? 'focus' : 'timer', size));
+const nameOf = (a) => (a.kind === 'rec' ? 'Screen recording' : a.kind === 'call' ? 'Call' : a.kind === 'media' ? 'Music' : a.kind === 'dl' ? a.d.name || 'Download' : a.kind === 'notice' ? a.n.title : a.t.name);
 
 /* ---------- таймеры ---------- */
 function addTimer(min, name) {
@@ -987,7 +2509,10 @@ function tickTimers() {
     if (left <= 0) {
       // Закончился: пробивается наверх, даже если островок спрятан.
       t.done = true; t.end = null; S.current = t.id; S.page = null; changed = true;
-      beep(); render(); setMode('open');
+      // Фокус: запомнить, сколько сообщений ждали; позвать размяться — следующий зов перерыва не раньше чем через 15 минут.
+      if (t.focus) { t.got = S.hold === 'focus' ? S.held : 0; restAt = Math.max(restAt, Date.now() + 15 * 60e3); invoke('note', { text: `scene focus end got=${t.got}` }); }
+      beep(); render(); setMode('open'); markDone(t.focus ? 'focus' : 'timer', !!t.focus);
+      if (t.focus) { petMood = 'stretch'; petUntil = Date.now() + 9000; showMood(); }
     } else if (left <= 10000 && S.current !== t.id && S.mode !== 'open') {
       S.current = t.id; changed = true;
     }
@@ -1043,14 +2568,219 @@ function tintFromArt(src) {
 }
 
 /* ---------- системные события ---------- */
-function toast(icon, label, value, level) {
+function toast(icon, label, value, level, badge) {
   if (S.mode !== 'compact') return;
-  S.toast = { icon, label, value, level, until: Date.now() + 2400 };
+  S.toast = { icon, label, value, level, badge, until: Date.now() + 2400 };
   render();
 }
 
+/* ---------- капля с действиями ---------- */
+// Скопировал текст, снял экран, скачал файл — капсула коротко говорит, что сохранилось, а справа от неё
+// отделяется капля с 2–3 кнопками под это действие (его идея 21.12: “не навязчивое, но удобное уведомление”).
+// Фокус не забирает; не трогал 5 с — капля втягивается обратно. Спрятанный островок, игра, запись экрана и раскрытая карточка — без капли.
+const DROP_MS = 5000;
+let dropMove = 0, dropShown = '';
+// acts: [{ id, ic, label, text?, run }]; say — что сказать в капсуле на это время: { ic | art, html }.
+function offer(key, acts, say, ms = DROP_MS) {
+  if (!S.tips || S.game || S.rec || S.mode !== 'compact' || !acts.length) return false;
+  const until = Date.now() + ms;
+  S.drop = { key, acts: acts.slice(0, 3), until };
+  S.dropHover = null;
+  if (say) S.toast = { icon: say.ic || 'check', art: say.art || '', html: say.html, label: say.html, value: '', level: null, until, drop: key };
+  invoke('note', { text: `drop ${key} acts=${S.drop.acts.map((a) => a.id).join(',')}` });
+  render();
+  return true;
+}
+// Капля уже показана, а выяснилось больше (на снимке нашёлся текст) — кнопки меняются на месте.
+function dropUpdate(key, acts) {
+  if (!S.drop || S.drop.key !== key) return;
+  S.drop.acts = acts.slice(0, 3);
+  S.drop.until = Math.max(S.drop.until, Date.now() + 4000);
+  if (S.toast && S.toast.drop === key) S.toast.until = S.drop.until;
+  invoke('note', { text: `drop ${key} more=${S.drop.acts.map((a) => a.id).join(',')}` });
+  render();
+}
+function dropOff() {
+  if (!S.drop) return;
+  if (S.toast && S.toast.drop === S.drop.key) S.toast = null;
+  S.drop = null; S.dropHover = null;
+}
+const dropHTML = () => S.drop.acts.map((a) => `<button class="${a.text ? 't' : ''}" data-a="drop" data-v="${a.id}" aria-label="${esc(a.label)}">${a.text ? `${a.art || ''}${esc(a.text)}` : icon(a.ic, 17)}</button>`).join('');
+// Навёл на кнопку — капсула называет её действие; пока курсор на капле или капсуле, капля не уходит.
+droplet.addEventListener('pointerover', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  dropMove = Date.now();
+  if (!S.drop) return;
+  const i = b ? S.drop.acts.findIndex((a) => a.id === b.dataset.v) : -1, h = i >= 0 ? i : null;
+  if (h !== S.dropHover) { S.dropHover = h; render(); }
+});
+droplet.addEventListener('pointermove', () => { dropMove = Date.now(); });
+droplet.addEventListener('pointerleave', () => {
+  if (S.drop) S.drop.until = Math.max(S.drop.until, Date.now() + 1500);
+  if (S.dropHover != null) { S.dropHover = null; render(); }
+});
+island.addEventListener('pointermove', () => { if (S.drop) dropMove = Date.now(); });
+// Курсор над островком — по словам самой программы: вне островка окно пропускает мышь насквозь
+// и не узнаёт, что она ушла (:hover залипает). В браузере (просмотр) верим :hover.
+let cursorIn = !T;
+listen('hit', (e) => {
+  cursorIn = !!e.payload;
+  if (!cursorIn && S.dropHover != null) { S.dropHover = null; render(); }
+});
+function dropTick() {
+  if (!S.drop || Date.now() < S.drop.until) return;
+  // Курсор на капле или капсуле (и двигался в последние 20 с): подождать.
+  if (cursorIn && (droplet.matches(':hover') || island.matches(':hover')) && Date.now() - dropMove < 20e3) {
+    S.drop.until = Date.now() + 1000;
+    if (S.toast && S.toast.drop === S.drop.key) S.toast.until = S.drop.until;
+    return;
+  }
+  invoke('note', { text: 'drop gone ' + S.drop.key });
+  dropOff();
+}
+
+const cut = (s, n) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+function copyOwn(text, shown) {
+  ownCopy = text; invoke('copy_text', { text });
+  toast('check', 'Copied', shown || cut(text, 28));
+}
+function googleFind(q) {
+  if (!T) S.mini = { id: 'google', title: 'Google', full: false };
+  invoke('mini_open', { id: 'google', url: `https://www.google.com/search?q=${encodeURIComponent(q)}`, title: 'Google' });
+}
+// В заметку: в список дел — пунктом (короткая строка), иначе — новой строкой в текстовую заметку.
+function noteAdd(text) {
+  const t = text.trim(), line = !/\n/.test(t) && t.length <= 200;
+  let n = curNote();
+  if (n && n.kind === 'list' && line) {
+    n.items.push({ id: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text: t, done: false });
+  } else {
+    if (!n || n.kind === 'list') n = S.notes.find((x) => x.kind === 'text');
+    if (!n) { n = { id: 'n' + Date.now().toString(36), kind: 'text', title: '', text: '', items: [] }; S.notes.push(n); }
+    n.text = n.text && n.text.trim() ? n.text.replace(/\s*$/, '') + '\n' + t : t;
+  }
+  saveNotes();
+  invoke('note', { text: `drop note kind=${n.kind} len=${t.length}` });
+  toast('edit', 'In your notes', n.title ? cut(n.title, 18) : n.kind === 'list' ? 'as a list item' : 'as a new line');
+}
+// Claude и буфер: снимок или длинный текст уже скопирован — открыть Claude (был открыт — тот же разговор)
+// и подсказать Ctrl+V. Вставляет и отправляет он сам: Saar в сайт ничего не вводит.
+function claudeClip(text) {
+  invoke('quick_forget');
+  petMood = 'love'; petUntil = Date.now() + 2400; showMood();
+  invoke('note', { text: `claude clip ${text ? 'text' : 'image'}` });
+  if (!T) { S.mini = { id: 'claude', title: 'Claude', full: false }; render(); return; }
+  invoke('claude_with_clip', { text: !!text });
+}
+// Перевод из капли: та же карточка, что у подсказки, — и перевод начинается сразу.
+function tipOpen(tip) {
+  S.tip = tip; S.tipCopied = null;
+  notify('clip-tip', tip.ic, tip.title, tip.sub, 60e3, true, { fromDrop: true });
+  const n = S.notices[S.notices.length - 1]; if (n) { S.current = n.id; S.page = null; }
+  setMode('open');
+  actions['tip-tr']();
+}
+// Перевод, открытый из капли, сделан или брошен — свернул карточку, и “Перевести?” не висит в капсуле.
+// Пока перевод ещё идёт, подсказка остаётся: нажал на неё — увидел готовый перевод.
+function tipDone() {
+  const n = S.notices.find((x) => x.key === 'clip-tip' && x.fromDrop);
+  if (!n || (S.tip && S.tip.busy)) return;
+  S.notices = S.notices.filter((x) => x !== n);
+  if (S.current === n.id) S.current = null;
+}
+function cimgTo(what, id) {
+  const shelf = what === 'shelf';
+  if (!T) { toast(shelf ? 'tray' : 'check', shelf ? 'On the shelf' : 'Saved', shelf ? 'drag into a chat or folder' : 'Pictures → Saar'); return; }
+  invoke('clip_image_save', { id }).then((path) => {
+    if (!path) { toast('info', 'Not saved', 'try again'); return; }
+    if (shelf) shelfAdd([path], 'clip-image');
+    toast(shelf ? 'tray' : 'check', shelf ? 'On the shelf' : 'Saved', shelf ? 'drag into a chat or folder' : 'Pictures → Saar');
+  });
+}
+// QR code ссылки: открыть её на телефоне, наведя камеру. Код рисует сам Saar (src/qr.js), ссылка никуда не уходит.
+function qrShow(url, host) {
+  used('qr');
+  const q = QR.encode(url);
+  S.qr = { url, host, ok: !!q }; S.qrCopied = false;
+  invoke('note', { text: `drop qr len=${url.length} ver=${q ? q.ver : 0} size=${q ? q.size : 0}` });
+  S.page = 'qr'; setMode('open');
+}
+function pageQr() {
+  const q = S.qr;
+  if (!q) return pageHome();
+  const code = q.ok ? QR.svg(q.url, 232) : `<div class="sub wrap">The link is too long for a QR code</div>`;
+  return `
+    <div class="qrpage">
+      <div class="qrbox">${code}</div>
+      <div class="grow">
+        <div class="title">Open on your phone</div>
+        <div class="sub wrap">point your phone camera at the code to open ${esc(q.host)}</div>
+        <div class="qrurl">${esc(cut(q.url, 160))}</div>
+        <div class="buttons">
+          <button class="cap fill grow" data-a="qr-copy">${icon(S.qrCopied ? 'check' : 'copy', 16)}${S.qrCopied ? 'Copied' : 'Copy the link'}</button>
+          <button class="cap" data-a="qr-open">${icon('globe', 16)}In the browser</button>
+        </div>
+      </div>
+    </div>`;
+}
+// Скопировал текст: что предложить — по самому тексту. Те же кнопки — в капле и на карточке “только что скопировал”.
+function clipActs(t, tip) {
+  const one = t.replace(/\s+/g, ' ');
+  const said = (ic, what) => ({ ic, html: `${what} <span>· ${esc(cut(one, 60))}</span>` });
+  const claude = { id: 'claude', ic: 'spark', label: 'Ask Claude', run: () => (t.length <= 3000 ? tellClaude(t, 'drop') : claudeClip(true)) };
+  const note = { id: 'note', ic: 'edit', label: 'To a note', run: () => noteAdd(t) };
+  if (tip && (tip.kind === 'money' || tip.kind === 'math')) {
+    const [big, from] = tip.kind === 'money' ? tip.title.split(' · ') : [tip.title, cut(one, 40)];
+    return { kind: tip.kind, ic: 'gauge', title: tip.title, acts: [{ id: 'copy', ic: 'copy', label: 'Copy ' + tip.valueText, run: () => copyOwn(tip.value, tip.valueText) }], say: { ic: 'gauge', html: `<b>${esc(big)}</b> <span>· ${esc(from)}</span>` } };
+  }
+  if (tip && tip.kind === 'color') {
+    const sw = `<i class="c-swatch" style="background:${tip.hex}"></i>`;
+    return { kind: 'color', ic: 'pipette', title: `${tip.hex} · ${tip.rgb}`, hex: tip.hex, acts: ['hex', 'rgb', 'hsl'].map((k) => ({ id: k, text: k.toUpperCase(), label: 'Copy ' + tip[k], run: () => copyOwn(tip[k]) })), say: { art: sw, html: `${esc(tip.hex)} <span>· ${esc(tip.rgb)}</span>` } };
+  }
+  if (tip && tip.kind === 'tr') {
+    return { kind: 'tr', ic: 'translate', title: 'Text in another language', acts: [{ id: 'tr', ic: 'translate', label: 'Translate into English', run: () => tipOpen(tip) }, claude, note], say: said('check', 'Copied') };
+  }
+  if (/^https?:\/\/\S+$/i.test(t)) {
+    const host = hostOf(t);
+    return { kind: 'link', ic: 'globe', title: 'Link · ' + host, acts: [
+      { id: 'open', ic: 'globe', label: 'Open in the browser', run: () => invoke('launch_app', { path: t }) },
+      { id: 'qr', ic: 'qr', label: 'QR code: open on your phone', run: () => qrShow(t, host) },
+      { id: 'mini', ic: 'expand', label: 'Open in a mini window', run: () => { if (!T) S.mini = { id: 'link', title: host, full: false }; invoke('mini_open', { id: 'link', url: t, title: host }); } },
+    ], say: { ic: 'globe', html: `Link <span>· ${esc(host)}</span>` } };
+  }
+  const acts = [claude];
+  if (one.length <= 120 && !/\n/.test(t)) acts.push({ id: 'google', ic: 'search', label: 'Search Google', run: () => googleFind(one) });
+  acts.push(note);
+  return { kind: 'text', ic: 'clip', title: 'Copied', acts, say: said('check', 'Copied') };
+}
+// Картинка в буфере (скриншот Win+Shift+S, “Копировать картинку” в браузере): “Снимок в буфере” и капля —
+// Claude, полка, сохранить. Нашёлся текст (распознаёт Windows на этом ПК) — первой встаёт “Текст” или “Перевести”.
+function imageOffer(img) {
+  if (S.game || S.mode === 'hidden' || shotSeen.has(img.id)) return;
+  shotSeen.add(img.id);
+  const key = 'img' + img.id;
+  const claude = { id: 'claude', ic: 'spark', label: 'Ask Claude about the screenshot', run: () => claudeClip(false) };
+  const shelf = { id: 'shelf', ic: 'tray', label: 'To the shelf', run: () => cimgTo('shelf', img.id) };
+  const save = { id: 'save', ic: 'down', label: 'Save to “Pictures”', run: () => cimgTo('save', img.id) };
+  const art = img.url ? `<img class="c-art" src="${img.url}" alt="">` : '';
+  freshSet('image', { id: img.id, ic: 'image', acts: [claude, shelf, save] });
+  const dropped = S.tips && S.mode === 'compact' && offer(key, [claude, shelf, save], { ic: 'image', art, html: `Screenshot in the clipboard <span>· ${img.w}×${img.h}</span>` });
+  const read = T ? invoke('clip_image_text', { id: img.id }) : Promise.resolve(img.demoText || '');
+  read.then((text) => {
+    const { t, letters, tr } = shotText(text);
+    if (!shotFresh(img)) return;
+    invoke('note', { text: `drop ${key} text letters=${letters} foreign=${!!tr}` });
+    const copyText = { id: 'text', ic: 'text', label: 'Copy the text from the screenshot', run: () => copyOwn(t, 'text from the screenshot') };
+    const acts = tr ? [{ id: 'tr', ic: 'translate', label: 'Translate the text from the screenshot', run: () => tipOpen(tr) }, copyText, claude] : letters >= 12 ? [copyText, claude, shelf] : null;
+    if (acts && S.fresh && S.fresh.id === img.id) { S.fresh.acts = acts; S.fresh.text = true; render(); }
+    if (acts && dropped) dropUpdate(key, acts);
+    else if (!dropped && tr) shotTipFrom(img, text);      // раскрытая карточка: тихая подсказка “Перевести скриншот?”, как раньше
+  }).catch(() => {});
+}
+
 /* ---------- жидкое движение ---------- */
-// Чёрные формы живут в отдельном слое с «жидким» фильтром и каждый кадр повторяют
+// Чёрные формы живут в отдельном слое с “жидким” фильтром и каждый кадр повторяют
 // положение капсулы и кружков. Цикл работает только пока что-то движется.
 let flowUntil = 0, flowing = false;
 function flow(ms = 1500) {
@@ -1075,13 +2805,12 @@ function sync() {
 window.addEventListener('resize', () => flow(300));
 /* ---------- танец под музыку ---------- */
 // Когда в капсуле играет музыка, её кромка идёт волнами в такт настоящему звуку:
-// программа 25 раз в секунду сообщает громкость («level»), капли по краю поднимаются и опускаются.
+// программа 25 раз в секунду сообщает громкость (“level”), капли по краю поднимаются и опускаются.
 // Если уровень узнать нельзя (нет звукового устройства) — мягкий запасной ритм.
 const waves = [...document.querySelectorAll('#goo .wave')];
-const still = { matches: false };   // portfolio: the island dances on every PC, even with animation effects off
 const D = { on: false, level: 0, smooth: 0, avg: 0, kick: 0, lastLevelAt: 0, start: 0 };
 function wantDance() {
-  return !!(S.media && S.media.playing && S.mode !== 'hidden' && S.kind === 'media' && !still.matches);
+  return !!(S.media && S.media.playing && S.mode !== 'hidden' && S.kind === 'media' && Motion.on());
 }
 function danceCheck() {
   const want = wantDance();
@@ -1091,6 +2820,7 @@ function danceCheck() {
   invoke('dance', { on: want });
   if (want) danceLoop(); else flow(600);
 }
+Motion.onChange(() => { danceCheck(); render(); });   // движение сменили в “Настройках” или в Windows
 function danceLoop() {
   if (!D.on) return;
   flow(200);
@@ -1148,31 +2878,44 @@ let flatTimer;
 function gooMode(mode) {
   goo.dataset.mode = mode;
   clearTimeout(flatTimer);
-  // Тонкая полоска спрятанного островка под «жидким» фильтром исчезла бы — там он выключен.
+  // Тонкая полоска спрятанного островка под “жидким” фильтром исчезла бы — там он выключен.
   if (mode === 'hidden') flatTimer = setTimeout(() => goo.classList.add('flat'), 430); else goo.classList.remove('flat');
 }
 
 /* ---------- отрисовка ---------- */
-let lastSig = '', lastFace = '', lastPageKey = '', lastGlow = null;
+let lastSig = '', lastFace = '', lastPageKey = '';
+const glows = {};       // где стояла подсветка вкладок в прошлый раз: ряд сверху и подвкладки каждого дела
 function pageOf(cur) {
-  // Какая страница карточки показана: выбранная, иначе текущая задача, иначе «дом».
+  // Какая страница карточки показана: выбранная, иначе текущая задача, иначе “дом”.
   if (S.page) return S.page;
   return cur ? 'act' : 'home';
 }
 function signature(list, cur) {
   return JSON.stringify([
     list.map((a) => a.id + a.kind), cur && cur.id, S.page, S.newMin, S.mode,
-    S.media && [S.media.title, S.media.artist, S.media.playing, S.media.duration_ms > 0], S.art && S.art.length, S.lyrics && S.lyrics.state, S.snip && [S.snip.kind, S.snip.ok, S.snip.text, S.snip.path],
-    S.procs && S.procs.map((p) => p.name + p.cpu + p.ram_mb), S.gameOn, S.perf, S.perfFail, S.game, S.ai, S.aiOut, S.reminders.map((r) => r.id), S.remError,
+    S.media && [S.media.title, S.media.artist, S.media.playing, S.media.duration_ms > 0], S.art && S.art.length, S.lyrics && S.lyrics.state, S.snip && [S.snip.kind, S.snip.ok, S.snip.text, S.snip.path, S.snip.out, S.snip.failed],
+    S.procs && S.procs.map((p) => p.name + p.cpu + p.ram_mb), S.gameOn, S.perf, S.perfFail, S.game, S.barSide, S.barMode, JSON.stringify(S.barSides), S.gameExe, S.fpsOn, S.pmAccess, S.pmTool, S.pmBusy, S.pmMsg,
+    S.page === 'game' && S.fps && [S.fps.state, Math.round(S.fps.fps || 0), Math.round(S.fps.low || 0), Math.round(S.fps.latency_ms || 0), S.fps.mode], S.page === 'game' && S.ping && S.ping.ms, S.ai, S.aiOut, S.reminders.map((r) => r.id), S.remError,
     S.shelf.map((f) => [f.path, f.size, f.missing, f.dir]), S.shelfSel, S.dropping, S.dragOut, S.shelfMsg && S.shelfMsg.text,
     S.clipImgs.map((m) => m.id), S.clipLast, S.cimgMsg && S.cimgMsg.text, S.radios && JSON.stringify(S.radios), S.radioDenied,
     S.notes.map((n) => [n.id, n.kind, n.title, n.kind === 'list' ? n.items.map((i) => i.id + i.done) : '']), S.noteCur, S.noteRename, S.clean && JSON.stringify(S.clean), S.cleanMsg,
     !!S.rec, S.rec && S.rec.audio, S.recAudio, S.recBusy, S.recLast && (S.recLast.path || S.recLast.error),
     S.outs && S.outs.map((o) => o.id + o.default), S.periph && JSON.stringify(S.periph.devices.map((d) => [d.name, periphPct(d), d.charging, d.full, !!d.stale])), S.periph && S.periph.note,
-    S.timers.map((t) => [t.id, !!t.end, t.done]), S.toast && [S.toast.label, S.toast.value, S.toast.icon, S.toast.level],
+    S.timers.map((t) => [t.id, !!t.end, t.done]), S.toast && [S.toast.label, S.toast.value, S.toast.icon, S.toast.level, S.toast.art],
+    S.drop && [S.drop.key, S.drop.acts.map((a) => a.id + ':' + a.label)], S.dropHover, S.qr && S.qr.url, S.qrCopied,
     today(), S.mini, S.weather && S.weather.stamp, S.city && S.city.name, S.cityError,
     S.dock.map((d) => d.path || d.id), S.running && S.running.length, !!S.stats, S.stats && !!S.stats.gpu,
     S.clips.length, S.clips[0], S.copied, S.mic, S.auto, S.power, S.clipQuery, S.textDone, S.confirm, S.audio && S.audio.device,
+    S.upd.state, S.upd.pct, S.upd.version, S.upd.error,
+    S.tip && [S.tip.kind, S.tip.busy, S.tip.out, S.tip.failed], S.tipCopied, S.tips, S.homeCur, S.quickHot, S.trKey, S.trHot,
+    S.day && [S.day.date, Math.round(S.day.pc / 60), Math.round(S.day.game / 60), Math.round(S.day.music / 60), S.day.first, S.day.last],
+    S.days && S.days.map((d) => [d.date, Math.round(d.pc / 60), Math.round(d.game / 60), Object.keys(d.apps || {}).length, JSON.stringify(d.done || {})]), S.dayOff, S.helloOn, S.eveOn, S.eveAt,
+    Motion.on(), Motion.chosen(), Motion.windowsOff(),
+    S.dls.map((d) => d.id + ':' + d.name), S.screens && S.screens.map((m) => m.index), S.msgOn, S.msgAccess, S.msgMute.length,
+    S.msgs.map((m) => m.id), S.breakOn, S.breakEvery, S.notices.map((n) => n.file && S.thumbs[n.file.path] ? 1 : 0),
+    JSON.stringify(S.sc), S.gameExe && (S.gameClose[S.gameExe] || []).join(), S.gamePower, S.gameSess && [S.gameSess.exe, S.gameSess.closed.length, S.gameSess.left.length], S.gameBack && S.gameBack.length,
+    S.eve && [S.eve.on, S.eve.manual, S.eve.done, S.eve.none, Object.keys(S.eve.last || {}).length], S.eveBri, S.eveFrom, S.hold, S.held, S.callApp, callNow(), S.quietErr, S.hintsOn,
+    S.fresh && [S.fresh.at, S.fresh.acts.map((a) => a.id).join()], S.callSkip.length, S.page === 'scenes' && focusNow() && Math.round(leftOf(focusNow()) / 60000), S.timers.map((t) => t.focus),
   ]);
 }
 
@@ -1192,6 +2935,8 @@ function render() {
     island.dataset.app = S.kind === 'mini' ? S.mini.id : '';
     const keep = card.querySelector('.scroll');
     const scrollTop = keep ? keep.scrollTop : 0;
+    const was = card.querySelector('.body.tall');        // длинная страница: та же — прокрутка остаётся на месте
+    const bodyTop = was && was.dataset.page === page ? was.scrollTop : 0;
     // Поле, в котором сейчас печатают, переживает пересборку: текст, курсор и фокус возвращаются.
     const field = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) ? document.activeElement : null;
     const typed = field && { id: field.id, value: field.value, at: field.selectionStart };
@@ -1203,16 +2948,22 @@ function render() {
     if (again) { again.value = typed.value; again.focus(); try { again.setSelectionRange(typed.at, typed.at); } catch {} }
     bubble.innerHTML = bubbleHTML(S.side);
     bubble.dataset.a = S.kind === 'mini' ? 'open' : 'next';
+    // Кнопки капли пересобираются, только когда меняются сами (иначе они каждый раз заново “выпадали” бы).
+    // Ушедшая капля держит прежние кнопки, пока втягивается обратно.
+    const dropNow = S.drop ? dropHTML() : null;
+    if (dropNow != null && dropNow !== dropShown) { droplet.innerHTML = dropNow; dropShown = dropNow; }
+    droplet.setAttribute('aria-hidden', String(!(S.drop && S.mode === 'compact')));
     buddy.classList.toggle('lit', S.mini.id === 'claude');
     update(list, cur);        // сначала цифры, потом замер размеров
     layout(list);
+    if (bodyTop) { const b = card.querySelector('.body.tall'); if (b) b.scrollTop = bodyTop; }
     if (selftest) { clearTimeout(mapTimer); mapTimer = setTimeout(writeMap, 700); }
     danceCheck();
   }
   update(list, cur);
 }
 
-// Что из содержимого сменилось — то и «всплывает»; заодно капсула пружинит.
+// Что из содержимого сменилось — то и “всплывает”; заодно капсула пружинит.
 function motion(cur, page) {
   const face = [S.mode, S.kind, S.mode === 'compact' && cur && cur.id, S.toast && S.toast.label, S.mini.id].join('|');
   if (face !== lastFace) {
@@ -1226,24 +2977,28 @@ function motion(cur, page) {
     body.querySelectorAll('.dock, .hours, .presets, .row').forEach((group) => [...group.children].forEach((el, i) => el.style.setProperty('--i', i)));
   }
   lastPageKey = pageKey;
-  // Подсветка вкладки перетекает со старого места на новое, растягиваясь по пути.
-  const foot = card.querySelector('.nav'), on = card.querySelector('.nt.on');
-  if (foot && on) {
-    const glow = document.createElement('i'); glow.className = 'tabglow';
-    const x = on.offsetLeft, w = on.offsetWidth;
-    glow.style.width = w + 'px'; glow.style.transform = `translateX(${x}px)`;
-    foot.prepend(glow);
-    if (lastGlow != null && lastGlow !== x && S.mode === 'open' && glow.animate) {
-      const from = Math.min(lastGlow, x), span = Math.abs(lastGlow - x) + w;
-      glow.animate([
-        { transform: `translateX(${lastGlow}px) scaleX(1)` },
-        { transform: `translateX(${from}px) scaleX(${span / w})`, offset: 0.42 },
-        { transform: `translateX(${x}px) scaleX(1)` },
-      ], { duration: 460, easing: 'cubic-bezier(0.3, 0.9, 0.3, 1)' });
-    }
-    lastGlow = x;
-  }
+  // Подсветка вкладки и подвкладки перетекает со старого места на новое, растягиваясь по пути.
+  const sub = card.querySelector('.subnav');
+  glide(card.querySelector('.nav'), card.querySelector('.nt.on'), 'nav', 'nav');
+  glide(sub, sub && sub.querySelector('.st.on'), 'sub', sub && sub.dataset.g);
   flow();
+}
+// Подвкладки другого дела — другой ряд: там подсветка не перетекает, а сразу стоит на месте.
+function glide(box, on, key, row) {
+  if (!box || !on) { delete glows[key]; return; }
+  const glow = document.createElement('i'); glow.className = 'tabglow';
+  const x = on.offsetLeft, y = on.offsetTop, w = on.offsetWidth, last = glows[key];
+  glow.style.width = w + 'px'; glow.style.height = on.offsetHeight + 'px'; glow.style.transform = `translate(${x}px, ${y}px)`;
+  box.prepend(glow);
+  if (last && last.row === row && last.x !== x && last.y === y && S.mode === 'open' && Motion.on() && glow.animate) {
+    const from = Math.min(last.x, x), to = Math.max(last.x + last.w, x + w);
+    glow.animate([
+      { transform: `translate(${last.x}px, ${y}px) scaleX(${last.w / w})` },
+      { transform: `translate(${from}px, ${y}px) scaleX(${(to - from) / w})`, offset: 0.42 },
+      { transform: `translate(${x}px, ${y}px) scaleX(1)` },
+    ], { duration: 460, easing: 'cubic-bezier(0.3, 0.9, 0.3, 1)' });
+  }
+  glows[key] = { x, y, w, row };
 }
 
 function compactHTML(cur) {
@@ -1256,8 +3011,8 @@ function compactHTML(cur) {
       <button class="c-btn" data-a="mini-close" aria-label="Close window">${icon('x', 16)}</button></div>`;
   }
   if (S.toast) {
-    ic = icon(S.toast.icon); label = esc(S.toast.label);
-    val = (S.toast.level == null ? '' : `<span class="lvl"><i style="width:${clamp(S.toast.level) * 100}%"></i></span>`) + esc(S.toast.value);
+    ic = S.toast.art || icon(S.toast.icon); label = S.toast.html || esc(S.toast.label);
+    val = (S.toast.level == null ? '' : `<span class="lvl"><i style="width:${clamp(S.toast.level) * 100}%"></i></span>`) + (S.toast.badge ? `<kbd class="c-kbd">${esc(S.toast.value)}</kbd>` : esc(S.toast.value));
   } else if (!cur) {
     const w = S.weather;
     ic = w ? icon(sky(w.code, w.day)[0]) : icon('calendar');
@@ -1265,20 +3020,45 @@ function compactHTML(cur) {
     val = '<span data-b="now"></span>';
   } else if (cur.kind === 'rec') {
     ic = '<i class="recdot"></i>'; label = 'Recording'; val = '<span data-b="recft"></span>';
+  } else if (cur.kind === 'dl') {
+    ic = icon('download'); label = esc(cur.d.name || 'Downloading a file'); val = `<span data-b="dl${cur.d.id}"></span>`;
+  } else if (cur.kind === 'notice' && cur.n.file) {
+    ic = icon('download'); label = 'Downloaded <span>· ' + esc(cur.n.file.name) + '</span>'; val = icon('check', 16);
+  } else if (cur.kind === 'call') {
+    ic = icon(S.mic.muted ? 'micoff' : 'mic'); label = ''; val = '<span data-b="callt"></span>';
+  } else if (cur.kind === 'notice' && cur.n.key === 'hint') {
+    ic = bugIcon(18, 'curious'); label = esc(cur.n.title); val = icon('info', 16);
+  } else if (cur.kind === 'notice' && cur.n.key === 'msg' && cur.n.held && S.msgs[0]) {
+    ic = msgLogo(S.msgs[0]) || icon('bell'); label = `${esc(cur.n.title)} <span>· ${esc(S.msgs[0].app)}</span>`; val = icon('info', 16);
+  } else if (cur.kind === 'notice' && cur.n.key === 'msg' && S.msgs[0]) {
+    const m = S.msgs[0], more = S.msgs.length - 1;
+    ic = msgLogo(m) || icon('bell'); label = `${esc(m.title || m.app)}${m.body ? ` <span>· ${esc(m.body.split('\n')[0])}</span>` : ''}`;
+    val = more > 0 ? `<b class="c-more">+${more}</b>` : icon('info', 16);
+  } else if (cur.kind === 'notice' && cur.n.key === 'rest') {
+    ic = icon('clock'); label = 'Time to stretch' + (S.day ? ` <span>· ${hmShort(S.day.streak)} at the PC</span>` : ''); val = icon('info', 16);
+  } else if (cur.kind === 'notice' && cur.n.key === 'hello') {
+    const w = S.weather;
+    ic = icon(w ? sky(w.code, w.day)[0] : 'sun'); label = esc(cur.n.title) + (w ? ` <span>· ${sky(w.code, w.day)[1]}</span>` : '');
+    val = w ? `<b>${deg(w.t)}</b>` : icon('info', 16);
+  } else if (cur.kind === 'notice' && cur.n.key === 'day') {
+    ic = icon('chart'); label = esc(cur.n.title); val = S.day ? `<b>${hmShort(S.day.pc)}</b>` : icon('info', 16);
   } else if (cur.kind === 'notice') {
     ic = icon(cur.n.ic); label = esc(cur.n.title); val = icon('info', 16);
   } else if (cur.kind === 'alarm') {
     ic = icon('bell'); label = 'Time’s up <span>· ' + esc(cur.t.name) + '</span>'; val = icon('check', 16);
   } else if (cur.kind === 'timer') {
-    ic = icon(cur.t.end ? 'timer' : 'pause'); label = esc(cur.t.name); val = '<span data-b="left"></span>';
+    ic = icon(cur.t.end ? (cur.t.focus ? 'focus' : 'timer') : 'pause'); label = esc(cur.t.name); val = '<span data-b="left"></span>';
   } else {
     const m = S.media;
     ic = S.art ? `<img class="c-art" src="${S.art}" alt="">` : icon('note');
     label = esc(m.title) + (m.artist ? ` <span>— ${esc(m.artist)}</span>` : '');
     val = eq(m.playing);
   }
+  // Навёл на кнопку капли — капсула называет, что она сделает.
+  const hover = S.drop && S.dropHover != null && S.drop.acts[S.dropHover];
+  if (hover) label = `<span class="c-hint">${esc(hover.label)}</span>`;
   // Оранжевая точка — микрофоном сейчас кто-то пользуется (как на iPhone).
-  const dot = S.mic.app && !S.toast ? `<i class="micdot ${S.mic.muted ? 'off' : ''}" title="Microphone: ${esc(S.mic.app)}"></i>` : '';
+  const dot = S.mic.app && !S.toast && !(cur && cur.kind === 'call') ? `<i class="micdot ${S.mic.muted ? 'off' : ''}" title="Microphone: ${esc(S.mic.app)}"></i>` : '';
   return `<button class="c-main" data-a="open" aria-label="Open the island"><span class="c-ic">${ic}</span><span class="c-label">${label}</span><span class="c-val">${val}</span>${dot}</button>`;
 }
 
@@ -1300,6 +3080,56 @@ function pageAct(cur) {
       </div>
       <div class="buttons"><button class="cap fill grow rec-stop" data-a="rec-stop" ${S.recBusy ? 'disabled' : ''}>${icon('stop', 16)}${S.recBusy ? 'Saving…' : 'Stop and save'}</button></div>`;
   }
+  if (cur.kind === 'dl') {
+    const d = cur.d;
+    return `
+      <div class="row">
+        <div class="art">${icon('download', 26)}</div>
+        <div class="grow"><div class="title">${esc(d.name || 'Downloading a file')}</div><div class="sub">${icon('down', 14)}<span data-b="dl${d.id}"></span><span class="dot"></span>the browser is saving it to “Downloads”</div></div>
+      </div>
+      <div class="track thin dl-go"><i></i></div>
+      <div class="buttons"><span class="hint grow">${icon('info', 13)}the browser doesn’t say how much is left — you see the size and the speed</span><button class="cap" data-a="dl-folder" data-v="${esc(d.path)}">${icon('folder', 16)}Folder</button></div>`;
+  }
+  if (cur.kind === 'notice' && cur.n.file) {
+    const f = cur.n.file, th = S.thumbs[f.path];
+    return `
+      <div class="row">
+        ${th ? `<img class="art" src="${th}" alt="">` : `<div class="art">${icon(kindOfFile({ name: f.name })[0], 26)}</div>`}
+        <div class="grow"><div class="title">${esc(f.name)}</div><div class="sub">${icon('check', 14)}Downloaded<span class="dot"></span>${bytes(f.size)}</div></div>
+      </div>
+      <div class="buttons">
+        <button class="cap fill grow" data-a="dl-open" data-v="${cur.id}">${icon('open', 16)}Open</button>
+        <button class="cap" data-a="dl-folder" data-v="${esc(f.path)}">${icon('folder', 16)}Show in folder</button>
+        <button class="cap" data-a="dl-shelf" data-v="${cur.id}">${icon('tray', 16)}To the shelf</button>
+      </div>`;
+  }
+  if (cur.kind === 'call') return pageCall();
+  if (cur.kind === 'notice' && cur.n.key === 'msg') return pageMsgs(cur);
+  if (cur.kind === 'notice' && cur.n.key === 'game-over') return pageGameOver(cur);
+  if (cur.kind === 'notice' && cur.n.key === 'hint') return pageHint(cur);
+  if (cur.kind === 'notice' && cur.n.key === 'eve-first') {
+    return `
+      <div class="row"><div class="art">${icon('moon', 26)}</div><div class="grow"><div class="title">${esc(cur.n.title)}</div><div class="sub wrap">${esc(cur.n.text)} · the “Brightness” slider is in “Controls”</div></div></div>
+      <div class="buttons"><button class="cap fill grow" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}OK</button><button class="cap" data-a="eve-off" data-v="${cur.id}">No need</button><button class="cap" data-a="page" data-v="scenes">${icon('wand', 16)}Scenes</button></div>`;
+  }
+  if (cur.kind === 'notice' && cur.n.key === 'rest') return pageRest(cur);
+  if (cur.kind === 'notice' && cur.n.key === 'update') {
+    const going = S.upd.state === 'download' || S.upd.state === 'install' || S.upd.state === 'error';
+    return `
+      <div class="row">
+        <div class="art">${icon('download', 26)}</div>
+        <div class="grow"><div class="title">${esc(cur.n.title)}</div><div class="sub wrap">${esc(going ? updStatus() : cur.n.text || '')}</div></div>
+      </div>
+      ${updBar()}
+      <div class="buttons">${updButton(true)}<button class="cap" data-a="dismiss" data-v="${cur.id}" ${S.upd.state === 'install' ? 'disabled' : ''}>Later</button></div>`;
+  }
+  if (cur.kind === 'notice' && cur.n.key === 'clip-tip' && S.tip) return pageTip(cur);
+  if (cur.kind === 'notice' && cur.n.key === 'hello') return pageHello(cur);
+  if (cur.kind === 'notice' && cur.n.key === 'day') {
+    if (S.mode === 'open' && S.day && store.get('dayOpen', '') !== S.day.date) store.set('dayOpen', S.day.date);
+    return pageDay(true) + `<div class="buttons"><button class="cap claude grow" data-a="claude-day" data-v="${cur.id}" title="${TELL_TITLE}">${bugIcon(22, 'happy')}Tell Claude</button>
+      <button class="cap" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}Have a good evening</button><button class="cap" data-a="page" data-v="settings">${icon('gear', 16)}Set up</button></div>`;
+  }
   if (cur.kind === 'notice') {
     return `
       <div class="row">
@@ -1308,6 +3138,7 @@ function pageAct(cur) {
       </div>
       <div class="buttons"><button class="cap fill grow" data-a="dismiss" data-v="${cur.id}">${icon('check', 16)}Got it</button></div>`;
   }
+  if (cur.kind === 'alarm' && cur.t.focus) return pageFocusEnd(cur);
   if (cur.kind === 'alarm') {
     return `
       <div class="row">
@@ -1360,6 +3191,7 @@ function pageNew() {
     <div class="presets">${PRESETS.map((n) => `<button class="cap ${n === S.newMin ? 'on' : ''}" data-a="preset" data-v="${n}" aria-label="${n} minutes">${n}</button>`).join('')}</div>
     <div class="buttons">
       <input class="field grow" id="tname" type="text" maxlength="24" placeholder="Name (optional)" autocomplete="off" spellcheck="false" aria-label="Timer name">
+      <button class="cap" data-a="focus-start" data-v="new" title="A timer: while it runs, messages wait">${icon('focus', 16)}Focus</button>
       <button class="cap fill" data-a="start">${solid('play', 16)}Start</button>
     </div>`;
 }
@@ -1396,11 +3228,12 @@ function pageHome() {
     : `<div class="t-top">${icon('clip', 26)}</div><div class="t-name">Clipboard</div><div class="t-sub">${icon('info', 13)}empty for now</div>`;
   const ai = aiNow();
   return `
-    <div class="ask">${icon('search', 17)}<input class="field grow" id="ask" type="text" placeholder="Search, ask AI or calculate: 15% of 2400 · 100 usd в eur" autocomplete="off" spellcheck="false" aria-label="Search or question">
+    <div class="ask">${icon('search', 17)}<input class="field grow" id="ask" type="text" placeholder="Search, “timer 25”, “focus 50” · “?” for more" autocomplete="off" spellcheck="false" aria-label="Search, maths, timer or app">
       <button class="cap" data-a="ask-google" title="Enter">${icon('globe', 15)}Google</button>
       <button class="cap" data-a="ask-ai" title="Ctrl+Enter">${icon('spark', 15)}${ai[1]}</button>
       <button class="tab" data-a="ask-next" aria-label="Switch AI" title="Switch AI: ChatGPT, Gemini, Claude, Duck.ai, Perplexity, Copilot">${icon('restart')}</button></div>
-    <button class="calc" data-b="calc" data-a="calc-copy">${icon('gauge', 15)}<b></b><span></span></button>
+    <button class="calc" data-b="calc" data-a="calc-copy"><i></i><b></b><span></span></button>
+    <div class="qapps" data-b="apps"></div>
     <div class="tiles three">
       <button class="tile" data-a="page" data-v="${S.city || !T ? 'weather' : 'city'}" aria-label="Weather in detail">${weather}</button>
       <button class="tile" data-a="page" data-v="pc" aria-label="Computer in detail">${pc}</button>
@@ -1408,6 +3241,7 @@ function pageHome() {
     </div>
     ${shelfRow()}
     ${devRow()}
+    ${dayRow()}
     ${S.mic.app ? `<div class="microw">${icon(S.mic.muted ? 'micoff' : 'mic', 16)}<span class="grow">Microphone: <b>${esc(S.mic.app)}</b>${S.mic.muted ? ' · off' : ''}</span><button class="cap small" data-a="mic-toggle">${icon(S.mic.muted ? 'mic' : 'micoff', 14)}${S.mic.muted ? 'Turn on' : 'Turn off'}</button></div>` : ''}
     ${dockHTML()}`;
 }
@@ -1433,13 +3267,13 @@ const TEXT_OPS = [
   ['Layout', (t) => { const ru = (t.match(/[а-яё]/gi) || []).length, en = (t.match(/[a-z]/gi) || []).length; const [from, to] = ru >= en ? [LAY_RU, LAY_EN] : [LAY_EN, LAY_RU]; return [...t].map((c) => { const k = from.indexOf(c); return k >= 0 ? to[k] : c; }).join(''); }],
   ['UPPER', (t) => t.toUpperCase()],
   ['lower', (t) => t.toLowerCase()],
-  ['Each Word', (t) => t.toLowerCase().replace(/(^|[\s\-«"(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())],
+  ['Each Word', (t) => t.toLowerCase().replace(/(^|[\s\-“"(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())],
   ['Sentence', (t) => t.toLowerCase().replace(/(^|[.!?…]\s+|\n)(\p{L})/gu, (m, a, b) => a + b.toUpperCase())],
   ['Translit', (t) => [...t].map((c) => { const l = c.toLowerCase(); if (!(l in TRANSLIT)) return c; const r = TRANSLIT[l]; return c === l ? r : r.charAt(0).toUpperCase() + r.slice(1); }).join('')],
   ['Remove line breaks', (t) => t.replace(/\s*\n+\s*/g, ' ').trim()],
   ['Extra spaces', (t) => t.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()],
-  ['JSON nice', (t) => JSON.stringify(JSON.parse(t), null, 2)],
-  ['JSON into one line', (t) => JSON.stringify(JSON.parse(t))],
+  ['Format JSON', (t) => JSON.stringify(JSON.parse(t), null, 2)],
+  ['Minify JSON', (t) => JSON.stringify(JSON.parse(t))],
   ['→ Base64', (t) => btoa(String.fromCharCode(...new TextEncoder().encode(t)))],
   ['Base64 →', (t) => new TextDecoder().decode(Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))],
 ];
@@ -1452,6 +3286,39 @@ function pageText() {
     <div class="ops">${TEXT_OPS.map((op, i) => `<button class="cap" data-a="text-op" data-v="${i}">${esc(op[0])}</button>`).join('')}</div>
     <div class="buttons"><span class="hint grow">${icon(S.textDone ? 'check' : 'text', 13)}<span data-b="textstats">${esc(S.textDone || textStats())}</span></span>
       <button class="cap small" data-a="translate">${icon('translate', 14)}Translate</button><button class="cap small" data-a="text-paste">${icon('clip', 14)}From the clipboard</button><button class="cap small" data-a="text-copy">${icon('check', 14)}Copy</button></div>`;
+}
+
+// Яркость мониторов по кабелю (DDC/CI). Встроенный экран ноутбука и мониторы без DDC/CI сюда не попадают.
+const GENERIC_SCREEN = /generic|pnp|универсальн|стандартн/i;
+const screenName = (m, i) => (m.name && !GENERIC_SCREEN.test(m.name) ? m.name : `Monitor ${i + 1}`);
+function screensHTML() {
+  if (S.screens == null) return `<div class="hint pad">${icon('sun', 13)}asking the monitors…</div>`;
+  if (!S.screens.length) return `<div class="hint pad wrap">${icon('info', 13)}The monitor doesn’t answer over its cable (DDC/CI): use its own buttons. DDC/CI can sometimes be switched on in the monitor’s menu</div>`;
+  const many = S.screens.length > 1;
+  return S.screens.map((m, i) => `<div class="vol bri-row">${icon('sun', 18)}${many ? `<small>${esc(screenName(m, i))}</small>` : ''}<input type="range" class="bri" data-i="${i}" min="0" max="100" value="${m.percent}" aria-label="Brightness: ${esc(screenName(m, i))}"><b data-b="bri${i}">${m.percent}</b></div>`).join('');
+}
+function loadScreens(then) {
+  if (!T || isDemo) { S.screens = isDemo ? (S.screens || [{ index: 0, name: 'Generic PnP Monitor', percent: 70 }]) : []; render(); if (then) then(); return; }
+  invoke('screens_get').then((l) => { S.screens = l || []; }).catch(() => { S.screens = []; }).finally(() => { render(); if (then) then(); });
+}
+// Ползунок шлёт часто — монитору уходит последнее значение (Saar сам отбрасывает промежуточные).
+let briTimer = 0;
+function setBrightness(i, v) {
+  const m = S.screens && S.screens[i]; if (!m) return;
+  eveManual();
+  m.percent = v;
+  const b = $(`[data-b="bri${i}"]`); if (b) b.textContent = String(v);
+  clearTimeout(briTimer);
+  briTimer = setTimeout(() => invoke('screen_set', { index: m.index, percent: v }), 90);
+}
+function brightnessAll(v) {
+  eveManual();
+  const go = () => {
+    if (!S.screens || !S.screens.length) { toast('sun', 'Brightness', 'the monitor doesn’t answer', null); return; }
+    S.screens.forEach((m) => { m.percent = v; invoke('screen_set', { index: m.index, percent: v }); });
+    toast('sun', 'Brightness', v + '%', v / 100);
+  };
+  if (S.screens == null) loadScreens(go); else go();
 }
 
 function pageControl() {
@@ -1470,6 +3337,8 @@ function pageControl() {
         <div class="sect first">${icon('volume', 13)}Sound</div>
         <div class="vol">${icon(a && a.muted ? 'mute' : 'volume', 18)}<input type="range" id="vol" min="0" max="100" value="${a ? a.volume : 50}" aria-label="Volume" ${a ? '' : 'disabled'}><b data-b="vol">${a ? a.volume : '—'}</b></div>
         <div class="outs">${outs}</div>
+        <div class="sect">${icon('sun', 13)}Brightness</div>
+        ${screensHTML()}
       </div>
       <div>
         <div class="sect first">${icon('mouse', 13)}Devices<span class="grow"></span><button class="tab" data-a="periph-refresh" aria-label="Refresh charge" title="Refresh charge">${icon('restart')}</button></div>
@@ -1481,14 +3350,30 @@ function pageControl() {
     <div class="tiles four power-row">${power}</div>`;
 }
 
+// Подпись к “Движению”: что сейчас в Windows и что выбрано здесь (motion.js).
+function motionSub() {
+  const on = Motion.on();
+  if (Motion.windowsOff()) return on ? 'animations are off in Windows, Saar moves anyway' : '“Animation effects” are off in Windows, so Saar stands still · switch on to make it move';
+  return on ? 'same as Windows: animations are on' : 'switched off here: Saar stands still although Windows animations are on';
+}
 function pageSettings() {
   const key = (k) => `<kbd>${k}</kbd>`;
   return `
+    <div class="set upd">${icon('download', 18)}<span class="grow">Saar ${esc(S.version)}<small>${esc(updStatus())}</small></span>${updButton(false)}${updBar()}</div>
     <div class="set">${icon('power', 18)}<span class="grow">Start with Windows</span><button class="switch ${S.auto ? 'on' : ''}" data-a="auto" role="switch" aria-checked="${!!S.auto}" aria-label="Start with Windows"><i></i></button></div>
-    <div class="set">${icon('keyboard', 18)}<span class="grow">Hide or show the island</span>${key('Ctrl')}${key('Shift')}${key('Space')}</div>
+    <div class="set">${icon('keyboard', 18)}<span class="grow">Hide or show the island<small>or with the mouse wheel over the island: up hides, down opens</small></span>${key('Ctrl')}${key('Shift')}${key('Space')}</div>
     <div class="set">${bugIcon(20)}<span class="grow">Open or close Claude</span>${key('Ctrl')}${key('Alt')}${key('Space')}</div>
-    <div class="set">${icon('info', 18)}<span class="grow">Mouse wheel over the island: up — hide, down — open</span></div>
-    <div class="buttons"><span class="hint grow">${icon('info', 13)}Saar ${esc(S.version)}</span><button class="cap small" data-a="quit">${icon('x', 14)}Exit Saar</button></div>`;
+    <div class="set">${icon('search', 18)}<span class="grow">Quick bar: search, maths, timer, translation, apps, “claude …”<small>${S.quickHot === false ? 'Alt + Space is taken by another app (PowerToys Run, for example)' : 'opens “Home” with the cursor in the bar · Esc — close'}</small></span>${key('Alt')}${key('Space')}</div>
+    <div class="set">${icon('translate', 18)}<span class="grow">Translate the screen: select text — the translation appears next to it<small>${!S.trKey ? 'shortcut is off · translate from “Screen” or with “translate” in the bar' : S.trHot === false ? 'Ctrl + Alt + T is taken by another app · translate from “Screen” or with “translate” in the bar' : 'works in borderless games too · Enter — copy, Esc — close'}</small></span>${key('Ctrl')}${key('Alt')}${key('T')}<button class="switch ${S.trKey ? 'on' : ''}" data-a="tr-key" role="switch" aria-checked="${S.trKey}" aria-label="Shortcut for translating the screen"><i></i></button></div>
+    <div class="set">${icon('clip', 18)}<span class="grow">Drop with actions<small>copy, take a screenshot or download — buttons appear next to the island: translate, Claude, note, shelf; prices in my currency (button on the right)</small></span><button class="cap small" data-a="home-cur" aria-label="My currency: change" title="My currency: prices from the clipboard are converted to it">${homeCur()} ${CUR_SIGN[homeCur()] || ''}</button><button class="switch ${S.tips ? 'on' : ''}" data-a="tips" role="switch" aria-checked="${S.tips}" aria-label="Drop with actions"><i></i></button></div>
+    <div class="set">${icon('sunrise', 18)}<span class="grow">Morning: weather, reminders and mouse charge<small>first start of the day, quietly in the capsule</small></span><button class="switch ${S.helloOn ? 'on' : ''}" data-a="hello-on" role="switch" aria-checked="${S.helloOn}" aria-label="Morning summary"><i></i></button></div>
+    <div class="set">${icon('chart', 18)}<span class="grow">Evening: “Day in numbers”<small>${S.dayOff ? 'counting is off — switch it on in “Today”' : 'time at the PC, in games and with music · counted only on this PC'}</small></span><button class="cap small" data-a="eve-at" aria-label="When to show the summary">${icon('clock', 14)}${S.eveAt}:00</button><button class="switch ${S.eveOn ? 'on' : ''}" data-a="eve-on" role="switch" aria-checked="${S.eveOn}" aria-label="Evening summary"><i></i></button></div>
+    <div class="set">${icon('clock', 18)}<span class="grow">Breaks: the bug reminds you to stretch<small>${S.breakOn ? `after ${hm(S.breakEvery * 60)} at the computer without a break · silent in games, calls and films` : 'off'}</small></span><button class="cap small" data-a="break-every" aria-label="How often to remind">${icon('timer', 14)}${hmShort(S.breakEvery * 60)}</button><button class="switch ${S.breakOn ? 'on' : ''}" data-a="break-on" role="switch" aria-checked="${S.breakOn}" aria-label="Remind about breaks"><i></i></button></div>
+    <div class="set">${icon('bell', 18)}<span class="grow">Messages from your messengers in the island<small>${esc(msgSub())}${S.msgMute.length ? ` · apps muted: ${S.msgMute.length}` : ''}</small></span>${S.msgMute.length ? '<button class="cap small" data-a="msg-unmute">Show all</button>' : ''}${S.msgOn && S.msgAccess === 'denied' ? `<button class="cap small" data-a="msg-settings">${icon('gear', 14)}Settings</button>` : ''}<button class="switch ${S.msgOn ? 'on' : ''}" data-a="msg-on" role="switch" aria-checked="${S.msgOn}" aria-label="Messages from messengers"><i></i></button></div>
+    <div class="set">${icon('wand', 18)}<span class="grow">Scenes: game, evening, focus, call<small>what Saar does by itself — each has its own switch</small></span><button class="cap small" data-a="page" data-v="scenes">${icon('chev', 14)}Open</button></div>
+    <div class="set">${bugIcon(20, 'curious')}<span class="grow">Tips from the bug<small>once a day at most — a feature you haven’t used yet; never repeats what you know</small></span><button class="switch ${S.hintsOn ? 'on' : ''}" data-a="hints" role="switch" aria-checked="${S.hintsOn}" aria-label="Tips from the bug"><i></i></button></div>
+    <div class="set">${icon('drop', 18)}<span class="grow">Motion: liquid shapes, spring, dancing to music<small>${motionSub()}</small></span><button class="switch ${Motion.on() ? 'on' : ''}" data-a="motion" role="switch" aria-checked="${Motion.on()}" aria-label="Motion of the island"><i></i></button></div>
+    <div class="buttons"><span class="grow"></span><button class="cap small" data-a="quit">${icon('x', 14)}Exit Saar</button></div>`;
 }
 
 
@@ -1526,9 +3411,9 @@ function pageWeather() {
         <div class="wx-facts">
           ${fact('wind', 'Wind', Math.round(w.wind) + ' m/s')}
           ${fact('drop', 'Humidity', w.hum != null ? Math.round(w.hum) + '%' : '—')}
-          ${fact('gauge', 'Pressure', w.press != null ? Math.round(w.press * 0.75006) + ' mm' : '—')}
+          ${fact('gauge', 'Pressure', w.press != null ? Math.round(w.press) + ' hPa' : '—')}
           ${fact('sun', 'UV index', uv)}
-          ${fact('rain', 'Precipitation', w.rain != null ? w.rain.toFixed(1).replace('.', ',') + ' mm' : '—')}
+          ${fact('rain', 'Precipitation', w.rain != null ? w.rain.toFixed(1) + ' mm' : '—')}
           ${fact('sunrise', 'Sun', w.rise && w.set ? clock(new Date(w.rise)) + '–' + clock(new Date(w.set)) : '—')}
         </div>
       </div>
@@ -1588,14 +3473,20 @@ function cardHTML(list, cur, page) {
   const body = page === 'act' ? pageAct(cur) : page === 'new' ? pageNew() : page === 'weather' ? pageWeather()
     : page === 'city' ? pageCity() : page === 'pc' ? pagePc() : page === 'add' ? pageAdd()
     : page === 'clip' ? pageClip() : page === 'shelf' ? pageShelf() : page === 'note' ? pageNote() : page === 'settings' ? pageSettings()
-    : page === 'ai' ? pageAi() : page === 'screen' ? pageScreen() : page === 'game' ? pageGame() : page === 'text' ? pageText() : page === 'control' ? pageControl() : pageHome();
-  // Вкладки сверху: большие, с подписями — всё главное в одно нажатие.
-  const at = page === 'city' ? 'weather' : page === 'add' ? 'home' : page;
-  const nav = NAV.map(([v, ic, label]) => `<button class="nt ${at === v ? 'on' : ''}" data-a="page" data-v="${v === 'weather' && !S.city && T ? 'city' : v}">${icon(ic, 19)}<span>${label}</span></button>`).join('');
+    : page === 'ai' ? pageAi() : page === 'screen' ? pageScreen() : page === 'game' ? pageGame() : page === 'text' ? pageText() : page === 'control' ? pageControl()
+    : page === 'day' ? pageDay(false) + dayFoot() : page === 'qr' ? pageQr() : page === 'scenes' ? pageScenes() : page === 'fresh' ? pageFresh() : pageHome();
+  // Вкладки сверху: пять дел с подписями и шестерёнка “Настроек”; под ними — подвкладки этого дела.
+  const as = PAGE_AS[page] || page, grp = groupOf(page);
+  const updDot = S.upd.target && S.upd.state !== 'latest';   // новая версия ждёт в “Настройках”
+  const pageV = (v) => (v === 'weather' && !S.city && T ? 'city' : v);
+  const nav = GROUPS.map(([g, ic, label, pages]) => `<button class="nt ${grp && grp[0] === g ? 'on' : ''}" data-a="page" data-v="${pageV(pages[0][0])}">${icon(ic, 21)}<span>${label}</span></button>`).join('')
+    + `<button class="nt gear ${page === 'settings' ? 'on' : ''}" data-a="page" data-v="settings" aria-label="Settings" title="Settings">${icon('gear', 22)}${updDot ? '<i class="nt-dot" aria-label="Update available"></i>' : ''}</button>`;
+  const count = (v) => { const n = v === 'clip' ? S.clips.length + S.clipImgs.length : v === 'shelf' ? S.shelf.length : 0; return n ? `<small>${n}</small>` : ''; };
+  const sub = grp && grp[3].length > 1 ? `<div class="subnav" data-g="${grp[0]}">${grp[3].map(([v, ic, label]) => `<button class="st ${as === v ? 'on' : ''}" data-a="page" data-v="${pageV(v)}">${icon(ic, 15)}<span>${label}</span>${count(v)}</button>`).join('')}</div>` : '';
   const tabs = list.map((a) => `<button class="tab ${page === 'act' && cur && a.id === cur.id ? 'on' : ''}" style="--tab:${colorOf(a.kind)}" data-a="tab" data-v="${a.id}" aria-label="${esc(nameOf(a))}">${iconOf(a)}</button>`).join('');
   const plus = `<button class="tab ${page === 'new' ? 'on' : ''}" style="--tab:var(--timer)" data-a="page" data-v="new" aria-label="New timer">${icon('timer')}<sup>+</sup></button>`;
   const player = page === 'act' && cur && cur.kind === 'media' ? `<button class="cap small" data-a="m-open">${icon('open', 14)}Player</button>` : '';
-  return `<div class="nav">${nav}</div><div class="body">${body}</div><div class="foot">${tabs}${plus}<span class="grow"></span>${player}<button class="cap small" data-a="collapse">${icon('up', 14)}Collapse</button><button class="tab" data-a="hide" aria-label="Hide the island completely" title="Hide completely — bring back: wheel down at the screen edge or Ctrl+Shift+Space">${icon('eyeoff')}</button></div>`;
+  return `<div class="nav">${nav}</div>${sub}<div class="body" data-page="${page}">${body}</div><div class="foot">${tabs}${plus}<span class="grow"></span>${player}<button class="cap small" data-a="collapse">${icon('up', 14)}Collapse</button><button class="tab" data-a="hide" aria-label="Hide the island completely" title="Hide completely — bring back: wheel down at the screen edge or Ctrl+Shift+Space">${icon('eyeoff')}</button></div>`;
 }
 
 // Меняющиеся цифры и полоски — без пересборки разметки, чтобы не терять нажатия.
@@ -1604,6 +3495,7 @@ function update(list = stack(), cur = topOf(list)) {
   const width = (key, p) => document.querySelectorAll(`[data-b="${key}"]`).forEach((el) => { el.style.width = `${clamp(p) * 100}%`; el.classList.toggle('hot', p >= 0.9); });
   set('now', clock(new Date()));
   if (S.rec) set('recft', fmt(Date.now() - S.rec.at));
+  if (callNow()) set('callt', fmt(Date.now() - (S.callAt || Date.now())));
   gameBar();
   if (!S.textDone) set('textstats', textStats());
   if (S.audio) set('vol', String(S.audio.volume));
@@ -1631,20 +3523,48 @@ function update(list = stack(), cur = topOf(list)) {
     const chart = $('[data-b="chart"]');
     if (chart) chart.innerHTML = spark(S.cpuHist, 'var(--system)') + (s.gpu ? spark(S.gpuHist, 'var(--media-base)') : '');
   }
+  S.dls.forEach((d) => set('dl' + d.id, `${bytes(d.size)} · ${speed(d.speed)}`));
+  // Загрузка: сколько осталось, неизвестно — по контуру бежит огонёк.
+  const spin = !!(cur && cur.kind === 'dl' && !S.toast && S.kind !== 'mini');
+  ring.classList.toggle('spin', spin);
   const p = S.toast || S.kind === 'mini' ? 0 : clamp(progressOf(cur));
-  ring.style.strokeDasharray = `${p * 100} 100`;
-  ring.style.opacity = p > 0.012 ? 1 : 0;
+  ring.style.strokeDasharray = spin ? '' : `${p * 100} 100`;
+  ring.style.opacity = spin || p > 0.012 ? 1 : 0;
   const b = $('[data-b="bring"]');
   if (b) b.style.strokeDasharray = `${clamp(progressOf(S.side)) * 100} 100`;
 }
 
 /* ---------- размеры и область нажатий ---------- */
+// Страница длиннее окна прокручивается внутри карточки: у .body появляется класс tall и предел высоты.
+// Мерим по scrollHeight, не снимая предела, — иначе каждая подгонка сбрасывала бы прокрутку.
+let tallNoted = '';
+// Низ длинной страницы мягко гаснет, пока ниже есть что прокрутить (класс end — дошли до конца).
+const scrollEnd = (b) => b.classList.toggle('end', !b.classList.contains('tall') || b.scrollTop + b.clientHeight >= b.scrollHeight - 2);
+document.addEventListener('scroll', (e) => {
+  if (!(e.target.classList && e.target.classList.contains('tall'))) return;
+  scrollEnd(e.target);
+  if (selftest) { clearTimeout(mapTimer); mapTimer = setTimeout(writeMap, 700); }      // проверка нажимает по карте — после прокрутки она другая
+}, true);
+function fitCard() {
+  const body = card.querySelector('.body');
+  if (!body) return;
+  const room = CARD_MAX - (card.offsetHeight - body.offsetHeight);   // минус вкладки, низ и поля
+  const tall = body.scrollHeight > room + 1;
+  body.classList.toggle('tall', tall);
+  const mh = tall ? room + 'px' : '';
+  if (body.style.maxHeight !== mh) body.style.maxHeight = mh;
+  scrollEnd(body);
+  const note = tall ? `${S.page} ${body.scrollHeight}>${room}` : '';
+  if (note !== tallNoted) { tallNoted = note; if (note) invoke('note', { text: 'card tall ' + note }); }
+}
 let rectTimer, lastArea = 0;
 function layout(list = stack()) {
   let w, h, rect;
-  const hasBubble = S.mode === 'compact' && !!S.side && !S.toast;
+  const hasDrop = S.mode === 'compact' && !!S.drop;
+  const hasBubble = S.mode === 'compact' && !!S.side && !S.toast && !hasDrop && S.kind !== 'call';
   const hasBuddy = S.mode === 'compact';
   if (S.mode === 'open') {
+    fitCard();
     w = CARD_W; h = card.offsetHeight;
     island.style.width = w + 'px'; island.style.height = h + 'px';
     rect = [(WIN_W - w) / 2, 0, w, TOP + h];
@@ -1654,37 +3574,41 @@ function layout(list = stack()) {
   } else {
     w = S.kind === 'idle' && S.weather ? WIDTH.idleWeather : WIDTH[S.kind] || WIDTH.idle;
     island.style.width = w + 'px'; island.style.height = '';
-    // Слева — значок Claude, справа — кружок задачи; вся группа остаётся по центру.
-    // Зазор 11 px: при меньшем «жидкий» фильтр склеивает соседей и в покое.
-    const shift = 23.5 - (hasBubble ? 23.5 : 0);
+    // Слева — значок Claude, справа — кружок задачи или капля с действиями; вся группа остаётся по центру.
+    // Зазор 11 px: при меньшем “жидкий” фильтр склеивает соседей и в покое.
+    const dw = droplet.offsetWidth, right = hasDrop ? 11 + dw : hasBubble ? 47 : 0;
+    const shift = (47 - right) / 2;
     island.style.marginLeft = shift + 'px';
-    // Кружки «вытекают» из краёв капсулы: скрытый сидит внутри её края, видимый — рядом.
+    // Кружки и капля “вытекают” из краёв капсулы: скрытые сидят внутри её края, видимые — рядом.
     bubble.style.transform = `translateX(${hasBubble ? w / 2 + 11 + shift : w / 2 - 34 + shift}px)`;
+    droplet.style.transform = `translateX(${hasDrop ? w / 2 + 11 + shift : w / 2 + shift - Math.max(36, dw / 2 + 8)}px)`;
     buddy.style.transform = `translateX(${shift - w / 2 - 47}px)`;
-    rect = [(WIN_W - w) / 2 + shift - 53, 0, w + 59 + (hasBubble ? 47 : 0), TOP + 36 + 6];
+    rect = [(WIN_W - w) / 2 + shift - 53, 0, w + 59 + right, TOP + 36 + 6];
   }
   if (S.mode !== 'compact') {
     island.style.marginLeft = '';
     // Карточка и полоска втягивают кружки в себя.
-    bubble.style.transform = 'translateX(-18px)'; buddy.style.transform = 'translateX(-18px)';
+    bubble.style.transform = 'translateX(-18px)'; buddy.style.transform = 'translateX(-18px)'; droplet.style.transform = 'translateX(-18px)';
   }
   document.documentElement.classList.toggle('game', S.game && S.mode === 'hidden');
+  syncBar();
   $('#g-buddy').classList.toggle('lit', S.mini.id === 'claude' && S.mode === 'compact');
   flow();
   bubble.classList.toggle('on', hasBubble);
+  droplet.classList.toggle('on', hasDrop);
   buddy.classList.toggle('on', hasBuddy);
   // Область нажатий: растёт сразу, сжимается после анимации.
   const area = rect[2] * rect[3];
   clearTimeout(rectTimer);
-  const send = () => { invoke('set_hit_rect', { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }); try { parent.postMessage({ saar: 'hit', mode: S.mode, rect }, '*'); } catch {} };
+  const send = () => { try { parent.postMessage({ saar: 'hit', mode: S.mode, rect }, '*'); } catch {} };
   if (area < lastArea) rectTimer = setTimeout(send, 450); else send();
   lastArea = area;
 }
 function setMode(mode) {
   if (mode === S.mode) return;
   S.mode = mode;
-  if (mode !== 'compact') S.toast = null;
-  if (mode !== 'open') { S.page = null; typing(false); }
+  if (mode !== 'compact') { S.toast = null; S.drop = null; S.dropHover = null; }
+  if (mode !== 'open') { S.page = null; typing(false); tipDone(); }
   island.dataset.mode = mode;
   gooMode(mode);
   render();
@@ -1693,14 +3617,16 @@ function setMode(mode) {
 function go(page) {
   S.page = page; S.cityError = '';
   if (page === 'add' && !T) { render(); return; }
-  if (page === 'game') { S.procs = null; setTimeout(loadProcs, 0); }
-  if (page === 'control') { loadOuts(); invoke('peripherals_refresh'); loadRadios(); }
+  if (page === 'game') { S.procs = null; setTimeout(loadProcs, 0); loadPm(); }
+  if (page === 'control') { loadOuts(); invoke('peripherals_refresh'); loadRadios(); loadScreens(); }
   if (page === 'pc') loadClean();
+  if (page === 'day') { loadDays(); if (S.day) store.set('dayOpen', S.day.date); }
+  if (page === 'scenes') { used('scenes'); loadScreens(); }
   if (page !== 'note') S.noteRename = null;
   if (page === 'shelf') { S.shelfMsg = S.dropping ? null : S.shelfMsg; setTimeout(() => shelfRefresh(), 0); }
   if (page !== 'shelf') S.shelfSel = [];
   S.remError = false;
-  if (page === 'settings') invoke('autostart', { on: null }).then((on) => { S.auto = !!on; render(); });
+  if (page === 'settings') { invoke('autostart', { on: null }).then((on) => { S.auto = !!on; render(); }); invoke('quick_hotkey').then((ok) => { S.quickHot = !!ok; render(); }).catch(() => {}); }
   if (page === 'add') { S.running = null; invoke('running_apps').then((apps) => { S.running = apps || []; render(); }); }
   if (!['city', 'add', 'note', 'new', 'clip', 'text', 'home', 'ai'].includes(page)) typing(false);
   S.clipQuery = ''; S.textDone = ''; S.confirm = null;
@@ -1723,12 +3649,13 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('input, textarea')) typing(true);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'ask') calcShow();
+  if (e.target.id === 'ask') askShow();
   if (e.target.id === 'aiq') { S.aiq = e.target.value; store.set('aiq', S.aiq); }
   if (e.target.id === 'note') { const n = curNote(); n.text = e.target.value; saveNotes(); }
   if (e.target.id === 'clipq') { S.clipQuery = e.target.value; render(); }
   if (e.target.id === 'text') { S.text = e.target.value; store.set('text', S.text); S.textDone = ''; update(); }
   if (e.target.id === 'vol') { const v = Number(e.target.value); if (S.audio) S.audio.volume = v; volSetAt = Date.now(); invoke('set_volume', { percent: v }); update(); }
+  if (e.target.classList && e.target.classList.contains('bri')) setBrightness(Number(e.target.dataset.i), Number(e.target.value));
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'tname') actions.start();
@@ -1736,7 +3663,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'todo') actions['todo-add']();
   if (e.key === 'Enter' && e.target.id === 'ntitle') e.target.blur();
   if (e.key === 'Enter' && e.target.id === 'city') actions['city-save']();
-  if (e.key === 'Enter' && e.target.id === 'ask') { if (!e.ctrlKey && calcCopy()) return; ask(e.ctrlKey ? 'ai' : 'google'); }
+  if (e.key === 'Enter' && e.target.id === 'ask') { if (!e.ctrlKey && quickRun()) return; ask(e.ctrlKey ? 'ai' : 'google'); }
   if (e.key === 'Enter' && e.target.id === 'url') actions['pin-url']();
   if (e.key === 'Escape') { typing(false); setMode('compact'); }
 });
@@ -1764,7 +3691,6 @@ function cycle(step) {
   render();
 }
 function openMini(app) {
-  try { parent.postMessage({ saar: 'mini', id: app.id, name: app.name, url: app.url }, '*'); } catch {}
   if (!T) S.mini = S.mini.id === app.id ? { id: null, title: null, full: false } : { id: app.id, title: app.name, full: false };   // просмотр в браузере
   invoke('mini_toggle', { id: app.id, url: app.url, title: app.name });
   if (S.mode === 'open') setMode('compact');
@@ -1824,7 +3750,7 @@ const actions = {
     saveNotes(); render();
     setTimeout(() => { const f = $('#todo'); if (f) { f.value = ''; typing(true); f.focus(); } }, 20);
   },
-  'todo-tick': (v) => { const i = curNote().items.find((x) => x.id === v); if (i) { i.done = !i.done; saveNotes(); render(); } },
+  'todo-tick': (v) => { const i = curNote().items.find((x) => x.id === v); if (i) { i.done = !i.done; saveNotes(); if (i.done) markDone('todo', true); render(); } },
   'todo-del': (v) => { const n = curNote(); n.items = n.items.filter((x) => x.id !== v); saveNotes(); render(); },
   'todo-clear': () => { const n = curNote(); n.items = n.items.filter((x) => !x.done); saveNotes(); render(); },
   clean: (v) => {
@@ -1897,17 +3823,63 @@ const actions = {
     S.confirm = null; S.shelf = []; S.shelfSel = []; saveShelf();
     shelfSay('the shelf is empty — the files stay where they are', 'check');
   },
-  open: () => setMode('open'),
+  open: () => openCard('click'),
+  // Кнопка капли: капля уходит, действие выполняется.
+  drop: (v) => {
+    const a = S.drop && S.drop.acts.find((x) => x.id === v);
+    if (!a) return;
+    invoke('note', { text: `drop tap ${S.drop.key} ${a.id}` });
+    S.fresh = null;      // уже сделал — карточка “только что” больше не нужна
+    dropOff(); render();
+    a.run();
+  },
   hide: () => setMode('hidden'),
   collapse: () => setMode('compact'),
   'ask-google': () => ask('google'),
-  'calc-copy': () => calcCopy(),
+  'calc-copy': () => { if (!quickRun()) calcCopy(); },
+  'quick-app': (v) => { const a = (S.apps || []).find((x) => x.id === v); if (a) launchStart(a); },
+  'tip-tr': async () => {
+    const t = S.tip; if (!t || t.busy) return;
+    t.busy = true; t.failed = false; t.out = ''; render();
+    try { const [out] = await translate(t.src); t.out = out; } catch (e) { t.out = 'Translation failed: ' + trWhy(e); t.failed = true; }
+    t.busy = false; render(); invoke('note', { text: 'tip translated ' + !t.failed });
+  },
+  'tip-gt': () => { const t = S.tip; if (t && t.src) invoke('mini_open', { id: 'gtranslate', url: gtranslateUrl(t.src), title: 'Google Translate' }); },
+  'snip-tr-copy': () => { if (S.snip && S.snip.out) { ownCopy = S.snip.out; invoke('copy_text', { text: S.snip.out }); toast('check', 'Copied', 'translation is in the clipboard'); } },
+  'snip-gt': () => { if (S.snip && S.snip.text) invoke('mini_open', { id: 'gtranslate', url: gtranslateUrl(S.snip.text), title: 'Google Translate' }); },
+  'tr-key': () => { S.trKey = !S.trKey; store.set('trKey', S.trKey); invoke('tr_hotkey', { on: S.trKey }).then((ok) => { S.trHot = !!ok; render(); }); render(); },
+  'qr-copy': () => { if (!S.qr) return; ownCopy = S.qr.url; invoke('copy_text', { text: S.qr.url }); S.qrCopied = true; render(); },
+  'qr-open': () => { if (!S.qr) return; invoke('launch_app', { path: S.qr.url }); setMode('compact'); },
+  'tip-copy': (v) => { const t = S.tip; const text = t && (v === 'out' ? t.out : t[v]); if (!text) return; ownCopy = text; invoke('copy_text', { text }); S.tipCopied = v; render(); },
+  tips: () => { S.tips = !S.tips; store.set('tips', S.tips); render(); },
+  motion: () => {
+    const v = !Motion.on();
+    Motion.set(v === !Motion.windowsOff() ? null : v, persist);
+    invoke('note', { text: `motion on=${Motion.on()} windows-off=${Motion.windowsOff()} chosen=${Motion.chosen()}` });
+    render();
+  },
+  'hello-on': () => { S.helloOn = !S.helloOn; store.set('helloOn', S.helloOn); render(); },
+  'eve-on': () => { S.eveOn = !S.eveOn; store.set('eveOn', S.eveOn); render(); },
+  'eve-at': () => { const at = [20, 21, 22, 23]; S.eveAt = at[(at.indexOf(S.eveAt) + 1) % at.length]; store.set('eveAt', S.eveAt); render(); },
+  'day-track': () => { const on = S.dayOff; S.dayOff = !on; if (S.day) S.day.off = !on; invoke('day_track', { on }); render(); },
+  'day-clear': () => {
+    if (S.confirm !== 'day-clear') { S.confirm = 'day-clear'; render(); setTimeout(() => { if (S.confirm === 'day-clear') { S.confirm = null; render(); } }, 4000); return; }
+    S.confirm = null; invoke('day_clear');
+    S.days = []; if (S.day) S.day = { ...S.day, pc: 0, game: 0, music: 0, first: '', last: '' };
+    render();
+  },
+  'home-cur': () => { S.homeCur = MY_CURS[(MY_CURS.indexOf(homeCur()) + 1) % MY_CURS.length]; store.set('homeCur', S.homeCur); render(); },
   'ai-open': (v) => { const ai = AIS.find((a) => a[0] === v); if (ai) aiOpen(ai, S.aiq.trim()); },
   'ai-out': () => { S.aiOut = S.aiOut === 'browser' ? 'mini' : 'browser'; store.set('aiOut', S.aiOut); render(); },
   'aiq-paste': () => { if (S.clips[0] != null) { S.aiq = S.clips[0]; store.set('aiq', S.aiq); const el = $('#aiq'); if (el) el.value = S.aiq; } },
   'ask-ai': () => ask('ai'),
   'ask-next': () => { const typed = ($('#ask') || {}).value || ''; S.ai = AIS[(AIS.indexOf(aiNow()) + 1) % AIS.length][0]; store.set('ai', S.ai); render(); const el = $('#ask'); if (el) el.value = typed; },
   'game-toggle': () => { S.gameOn = !S.gameOn; store.set('game', S.gameOn); invoke('game_mode', { on: S.gameOn }); render(); },
+  'bar-side': (v) => setBarSide(v),
+  'bar-mode': (v) => setBarMode(v),
+  'bar-reset': (v) => { delete S.barSides[v]; store.set('barSides', S.barSides); invoke('note', { text: `bar reset exe=${v}` }); syncBar(); render(); },
+  'fps-toggle': () => { S.fpsOn = !S.fpsOn; store.set('fpsOn', S.fpsOn); invoke('fps_enable', { on: S.fpsOn }); if (!S.fpsOn) S.fps = null; barText = ''; gameBar(); render(); },
+  'perf-grant': () => pmGrant(),
   'perf-toggle': () => { const want = !S.perf; invoke('power_plan', { high: want }).then((ok) => { if (ok || !T) { S.perf = want; S.perfFail = false; } else S.perfFail = true; render(); }); },
   'proc-refresh': () => loadProcs(),
   out: (v) => {
@@ -1925,10 +3897,11 @@ const actions = {
   'rem-add': () => {
     const el = $('#remind'), r = el && parseReminder(el.value);
     if (!r) { S.remError = !!(el && el.value.trim()); render(); return; }
+    used('remind');
     S.reminders.push(r); store.set('reminders', S.reminders); S.remError = false; el.value = ''; render();
   },
   'rem-del': (v) => { S.reminders = S.reminders.filter((r) => r.id !== v); store.set('reminders', S.reminders); render(); },
-  snip: (v) => { setMode('compact'); invoke('snip_start', { mode: v }); if (!T) { S.snip = v === 'color' ? { kind: v, ok: true, text: '#F0A07C' } : v === 'text' || v === 'qr' ? { kind: v, ok: true, text: v === 'qr' ? 'https://github.com/LGF5411/Saar' : 'Sample of recognised text.\nA second line from the screen.' } : { kind: v, ok: true, path: 'C:\\Users\\Andrii\\Pictures\\Saar\\Saar 2026-12-18 21-50-05.png', w: 1920, h: 1080 }; S.page = 'screen'; setMode('open'); } },
+  snip: (v) => { setMode('compact'); invoke('snip_start', { mode: v }); if (!T) { S.snip = v === 'color' ? { kind: v, ok: true, text: '#F0A07C' } : v === 'tr' ? { kind: v, ok: true, text: 'Kiire pruun rebane hüppab üle laisa koera.', out: 'The quick brown fox jumps over the lazy dog.', to: 'en' } : v === 'text' || v === 'qr' ? { kind: v, ok: true, text: v === 'qr' ? 'https://github.com/LGF5411/Saar' : 'Sample of recognised text.\nA second line from the screen.' } : { kind: v, ok: true, path: 'C:\\Users\\Andrii\\Pictures\\Saar\\Saar 2026-12-18 21-50-05.png', w: 1920, h: 1080 }; S.page = 'screen'; setMode('open'); } },
   'snip-open': () => { if (S.snip && S.snip.path) invoke('launch_app', { path: S.snip.path }); },
   'snip-folder': () => { if (S.snip && S.snip.path) invoke('launch_app', { path: S.snip.path.replace(/[\\/][^\\/]*$/, '') }); },
   'snip-link': () => { if (S.snip && isLink(S.snip.text)) invoke('launch_app', { path: S.snip.text.trim() }); },
@@ -1957,6 +3930,8 @@ const actions = {
     t.done = false; t.total = 300000; t.end = Date.now() + 300000; saveTimers(); setMode('compact'); render();
   },
   remove: (v) => {
+    const was = S.timers.find((x) => x.id === v);
+    if (was && was.done) { petMood = 'proud'; petUntil = Date.now() + 2400; }
     S.timers = S.timers.filter((x) => x.id !== v); saveTimers();
     if (S.current === v) S.current = null;
     if (!stack().length) setMode('compact');
@@ -1967,11 +3942,123 @@ const actions = {
     if (S.current === v) S.current = null;
     setMode('compact'); render();
   },
+  // Загрузки: открыть файл, показать в папке, положить на полку.
+  'dl-open': (v) => { const n = S.notices.find((x) => x.id === v); if (!n || !n.file) return; invoke('launch_app', { path: n.file.path }); actions.dismiss(v); },
+  'dl-folder': (v) => { if (v) invoke('shelf_reveal', { path: v }); setMode('compact'); },
+  'dl-shelf': (v) => { const n = S.notices.find((x) => x.id === v); if (!n || !n.file) return; actions.dismiss(v); shelfAdd([n.file.path], 'download'); },
+  // Сообщения: открыть программу, прочитано, не показывать эту программу, включить в “Настройках”.
+  'msg-open': (v) => { const m = S.msgs.find((x) => String(x.id) === String(v)); if (m) invoke('toast_open', { aumid: m.aumid }); setMode('compact'); },
+  'msg-read': (v) => { S.msgs = []; actions.dismiss(v); },
+  'msg-mute': (v) => {
+    if (!v) return;
+    S.msgMute = [...new Set([...S.msgMute, v])]; store.set('msgMute', S.msgMute);
+    S.msgs = S.msgs.filter((m) => m.aumid !== v);
+    if (!S.msgs.length) S.notices = S.notices.filter((n) => n.key !== 'msg');
+    setMode('compact'); render();
+  },
+  'msg-unmute': () => { S.msgMute = []; store.set('msgMute', []); render(); },
+  'msg-on': () => msgEnable(!S.msgOn),
+  'msg-settings': () => invoke('launch_app', { path: 'ms-settings:privacy-notifications' }),
+  // Сценарии (Система → Сценарии).
+  scene: (v) => {
+    if (!(v in S.sc)) return;
+    S.sc[v] = !S.sc[v]; saveScenes();
+    invoke('note', { text: `scene ${v} on=${S.sc[v]}` });
+    if (v === 'evening') { if (sceneTest) eveTestNight = S.sc.evening; eveningTick(true); }
+    if (v === 'game' && !S.sc.game && S.gameSess) gameEnd('off');
+    render();
+  },
+  'eve-bri': () => {
+    S.eveBri = EVE_BRI[(EVE_BRI.indexOf(S.eveBri) + 1) % EVE_BRI.length]; store.set('eveBri', S.eveBri);
+    if (S.eve && S.eve.on && !S.eve.manual && !S.eve.none) { S.eve.to = S.eveBri; S.eve.done = false; eveSave(); eveningTick(true); }
+    render();
+  },
+  'eve-from': () => { S.eveFrom = EVE_FROM[(EVE_FROM.indexOf(S.eveFrom) + 1) % EVE_FROM.length]; store.set('eveFrom', S.eveFrom); eveningTick(true); render(); },
+  'eve-off': (v) => { S.sc.evening = false; saveScenes(); invoke('note', { text: 'scene evening on=false from=notice' }); eveningTick(true); if (v) actions.dismiss(v); else render(); },
+  'focus-start': (v) => startFocus(v === 'new' ? S.newMin : Number(v)),
+  'focus-rest': (v) => { actions.remove(v); startBreak(5); },
+  'focus-more': (v) => { actions.remove(v); startFocus(25); },
+  'focus-msgs': (v) => {
+    actions.remove(v);
+    const n = S.notices.find((x) => x.key === 'msg');
+    if (!n) return;
+    S.current = n.id; S.page = null;
+    if (S.mode !== 'open') setMode('open'); else render();
+  },
+  'call-skip': () => {
+    if (!S.callApp) return;
+    invoke('note', { text: `scene call skip app=${S.callApp}` });
+    S.callSkip = [...new Set([...S.callSkip, S.callApp])].slice(-12); store.set('callSkip', S.callSkip);
+    setMode('compact'); render();
+  },
+  'call-unskip': () => { S.callSkip = []; store.set('callSkip', []); render(); },
+  'game-pick': (v) => {
+    const exe = S.gameExe;
+    if (!exe || !v || v.toLowerCase() === exe.toLowerCase()) return;
+    const list = S.gameClose[exe] || [];
+    if (!list.includes(v) && (S.procs || []).some((p) => p.name === v && p.keep)) return;      // на ней держится сама игра
+    const next = list.includes(v) ? list.filter((x) => x !== v) : [...list, v].slice(0, 12);
+    if (next.length) S.gameClose[exe] = next; else delete S.gameClose[exe];
+    store.set('gameClose', S.gameClose);
+    invoke('note', { text: `scene game pick exe=${exe} close=${next.join(',') || '-'}` });
+    render();
+  },
+  'game-power': () => { S.gamePower = !S.gamePower; store.set('gamePower', S.gamePower); render(); },
+  'game-back': (v) => {
+    const back = S.gameBack || [];
+    if (T && back.length) invoke('apps_back', { paths: back.map((c) => c.path) }).then((done) => {
+      const bad = back.filter((c, i) => done && done[i] === false);
+      if (bad.length) toast('info', 'Didn’t open', closedNames(bad), null);
+    }).catch(() => {});
+    invoke('note', { text: `scene game back ${back.map((c) => c.name).join(',')}` });
+    S.gameBack = null;
+    actions.dismiss(v);
+    if (back.length) toast('restart', 'Bringing back', closedNames(back), null);
+  },
+  // Подсказки жучка.
+  'hint-try': (v) => {
+    const h = S.hint && S.hint.run ? S.hint : null;
+    actions.dismiss(v);
+    if (!h) return;
+    used(h.used);
+    invoke('note', { text: `hint try ${h.id}` });
+    setTimeout(h.run, 80);
+  },
+  'hints-off': (v) => { S.hintsOn = false; store.set('hintsOn', false); invoke('note', { text: 'hints off' }); actions.dismiss(v); },
+  hints: () => { S.hintsOn = !S.hintsOn; store.set('hintsOn', S.hintsOn); render(); },
+  // Карточка “только что скопировал или снял экран”: свернуться и сделать.
+  fresh: (v) => {
+    const f = freshNow(), a = f && f.acts.find((x) => x.id === v);
+    if (!a) return;
+    invoke('note', { text: `fresh tap ${f.kind} ${a.id}` });
+    S.fresh = null;
+    setMode('compact');
+    a.run();
+  },
+  // “?” в строке: пример встаёт в строку.
+  'quick-ex': (v) => {
+    const el = $('#ask'); if (!el || v == null) return;
+    el.value = v; typing(true); el.focus(); el.setSelectionRange(v.length, v.length);
+    askShow();
+  },
+  // Перерывы.
+  'rest-go': () => startBreak(5),
+  'rest-later': (v) => { restAt = Date.now() + 15 * 60e3; actions.dismiss(v); },
+  'rest-skip': (v) => { store.set('restSkip', dayKey()); actions.dismiss(v); },
+  'break-on': () => { S.breakOn = !S.breakOn; store.set('breakOn', S.breakOn); render(); },
+  'break-every': () => { S.breakEvery = BREAK_EVERY[(BREAK_EVERY.indexOf(S.breakEvery) + 1) % BREAK_EVERY.length]; store.set('breakEvery', S.breakEvery); restAt = 0; render(); },
   'm-prev': () => invoke('media_control', { action: 'prev' }),
   'm-next': () => invoke('media_control', { action: 'next' }),
   'm-toggle': () => { if (S.media) { S.media.playing = !S.media.playing; render(); } invoke('media_control', { action: 'toggle' }); },
   'm-open': () => { invoke('focus_app', { app: S.media ? S.media.app : '' }); setMode('compact'); },
   claude: () => { petMood = petMood === 'wink' ? 'love' : 'wink'; petUntil = Date.now() + 2400; showMood(); openMini(CLAUDE); },
+  // Claude рядом: рассказать о дне, спланировать утро, показать кусок экрана.
+  'claude-day': (v) => { const text = dayStory((S.day && S.day.date) || dayKey()); if (!text) return; if (v) actions.dismiss(v); tellClaude(text, 'day'); },
+  'claude-plan': (v) => { if (v) actions.dismiss(v); tellClaude(morningStory(), 'plan'); },
+  'claude-shot': () => {
+    setMode('compact'); invoke('snip_start', { mode: 'ask' });
+    if (!T) { S.mini = { id: 'claude', title: 'Claude', full: false }; toast('clip', 'Claude has the screenshot', 'paste Ctrl+V'); }
+  },
   'mini-full': () => { if (!T) S.mini.full = !S.mini.full; invoke('mini_full'); render(); },
   'mini-close': () => { if (!T) S.mini = { id: null, title: null, full: false }; invoke('mini_close'); render(); },
   dock: (v) => {
@@ -1986,6 +4073,12 @@ const actions = {
   },
   auto: () => { const want = !S.auto; S.auto = want; render(); invoke('autostart', { on: want }).then((on) => { if (T) { S.auto = !!on; render(); } }); },
   quit: () => invoke('quit'),
+  'update-check': () => { S.upd = { ...S.upd, state: 'checking', error: '' }; render(); invoke('update_check'); },
+  'update-install': () => {
+    if (!T) return;
+    S.upd = { ...S.upd, state: 'download', pct: 0, error: '' }; render();
+    invoke('update_install').catch((e) => { S.upd = { ...S.upd, state: 'error', error: String(e) }; if (String(e) === 'none') S.upd.target = ''; render(); });
+  },
   'text-op': (v) => {
     const op = TEXT_OPS[Number(v)]; if (!op) return;
     try { S.text = op[1](S.text); S.textDone = `${op[0]} — done`; } catch { S.textDone = `${op[0]}: the text doesn’t fit`; }
@@ -2019,7 +4112,7 @@ const actions = {
     if (!name) return;
     try {
       const hit = await findCity(name);
-      if (!hit) { S.cityError = `Not found «${name}» — try another way`; return render(); }
+      if (!hit) { S.cityError = `Not found “${name}” — try another way`; return render(); }
       S.city = hit; store.set('city', hit); S.weather = null; typing(false); S.page = 'weather'; render(); loadWeather();
     } catch { S.cityError = 'No connection to the weather service'; render(); }
   },
@@ -2029,7 +4122,7 @@ document.addEventListener('click', (e) => {
   if (S.mode === 'hidden') { if (e.target.closest('#island')) setMode('compact'); return; }
   const el = e.target.closest('[data-a]');
   if (Date.now() - shelfDragEnd < 600) return;      // кнопку отпустили в конце перетаскивания — это не нажатие
-  // После нажатия карточка может стать ниже и «уйти» из-под курсора — не сворачиваем сразу.
+  // После нажатия карточка может стать ниже и “уйти” из-под курсора — не сворачиваем сразу.
   graceUntil = Date.now() + 4000;
   if (el && actions[el.dataset.a]) actions[el.dataset.a](el.dataset.v);
 });
@@ -2037,8 +4130,9 @@ document.addEventListener('click', (e) => {
 // Колесо: вверх — свернуть и спрятать, вниз — показать и раскрыть, вбок — листать стопку.
 let wheelAt = 0;
 document.addEventListener('wheel', (e) => {
-  const area = e.target.closest && e.target.closest('.scroll');
-  if (area && area.scrollHeight > area.clientHeight + 1) return;      // внутри списка колесо прокручивает список
+  const scrolls = (el) => !!el && el.scrollHeight > el.clientHeight + 1;
+  const t = e.target.closest ? e.target : null;
+  if (t && (scrolls(t.closest('.scroll')) || scrolls(t.closest('.body.tall')))) return;   // внутри списка или длинной страницы колесо прокручивает её
   e.preventDefault();
   if (Date.now() - wheelAt < 320) return;
   const dx = e.deltaX, dy = e.deltaY;
@@ -2046,7 +4140,8 @@ document.addEventListener('wheel', (e) => {
   if (Math.abs(dy) < 4) return;
   wheelAt = Date.now();
   if (dy < 0) setMode(S.mode === 'open' ? 'compact' : 'hidden');
-  else setMode(S.mode === 'hidden' ? 'compact' : 'open');
+  else if (S.mode === 'hidden') setMode('compact');
+  else if (S.mode !== 'open') { used('wheel'); openCard('wheel'); }
 }, { passive: false });
 
 // Ушёл с карточки — она сама сворачивается (кроме сработавшего таймера и набора текста).
@@ -2067,9 +4162,11 @@ listen('media', (e) => {
   if (isDemo) return;        // в примере музыка ненастоящая
   // Сразу после перемотки плеер ещё секунду сообщает старое место — верим своему.
   if (e.payload && S.media && Date.now() < seekHold && e.payload.title === S.media.title) e.payload.position_ms = S.media.position_ms;
+  const was = S.media && S.media.playing;
   S.media = e.payload || null;
   loadLyrics();
   if (!S.media) { S.art = null; tintFromArt(null); if (S.current === 'media') S.current = null; }
+  if (S.media && S.media.playing && !was) quietYield();       // заиграла музыка — привет или итоги дня уступают ей капсулу
   render();
 });
 listen('media-art', (e) => { if (isDemo) return; S.art = e.payload || null; tintFromArt(S.art); render(); });
@@ -2090,15 +4187,36 @@ listen('power', (e) => {
 });
 let ownCopy = null, volSetAt = 0;
 listen('clip', (e) => {
-  const text = e.payload; if (!text) return;
+  const p = e.payload, text = typeof p === 'string' ? p : p && p.text; if (!text) return;
   if (text === ownCopy) { ownCopy = null; return; }      // это мы сами вернули текст из истории
   S.clips = [text, ...S.clips.filter((t) => t !== text)].slice(0, 12); S.copied = -1; S.clipLast = 'text';
   render();
+  if (!(p && p.own)) clipTip(text);      // текст с экрана, цвет, QR скопировал сам Saar — результат уже на экране
+});
+
+// Alt+Пробел: открыть “Главную” и сразу печатать. Ушёл в другое окно — карточка сворачивается.
+let quickSession = false;
+listen('quick', () => {
+  quickSession = true;
+  used('quick');
+  loadApps();
+  if (S.mode !== 'open') setMode('open');
+  go('home');
+  typingOn = false; typing(true);
+  setTimeout(() => { const el = $('#ask'); if (el) { el.focus(); el.select(); askShow(); } }, 60);
+});
+window.addEventListener('blur', () => {
+  if (!quickSession) return;
+  quickSession = false;
+  invoke('quick_forget');      // сам ушёл в другое окно — фокус остаётся там
+  if (S.mode === 'open') setMode('compact');
 });
 listen('mic', (e) => {
-  const was = S.mic.app;
-  S.mic = { app: e.payload.app || null, muted: e.payload.muted };
-  if (!e.payload.initial && S.mic.app && S.mic.app !== was) toast('mic', 'Microphone is on', S.mic.app, null);
+  const was = S.mic.apps || [], apps = e.payload.apps || [];
+  S.mic = { app: apps.includes(S.callApp) ? S.callApp : apps[0] || null, apps, muted: e.payload.muted };
+  callTick();
+  const fresh = apps.find((a) => !was.includes(a));
+  if (!e.payload.initial && fresh) toast('mic', 'Microphone is on', fresh, null);
   render();
 });
 listen('stats', (e) => { S.stats = e.payload; watchStats(S.stats); render(); });
@@ -2114,6 +4232,9 @@ function writeMap() {
   document.querySelectorAll('[data-a], input, textarea').forEach((el) => {
     const r = el.getBoundingClientRect();
     if (!r.width || getComputedStyle(el).pointerEvents === 'none' || el.closest('#compact, #card') && getComputedStyle(el.closest('#compact, #card')).pointerEvents === 'none') return;
+    // Прокрученное за край длинной страницы не нажать — в карту не попадает (проверка сначала прокручивает).
+    const box = el.closest('.body.tall');
+    if (box) { const b = box.getBoundingClientRect(), cy = r.top + r.height / 2; if (cy < b.top + 4 || cy > b.bottom - 4) return; }
     const key = el.id && /^(INPUT|TEXTAREA)$/.test(el.tagName) ? '#' + el.id : el.dataset.a + (el.dataset.v ? ':' + el.dataset.v : '');
     if (!(key in map)) map[key] = [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
   });
@@ -2132,7 +4253,6 @@ function demo() {
   if (!T) {
     S.dock = [{ type: 'web', ...WEB_PRESETS[0] }, { type: 'web', ...WEB_PRESETS[1] }, { type: 'app', path: 'figma.exe', name: 'Figma' }];
     S.clips = ['https://github.com/LGF5411/saar', 'Hi! This is the second line of the clipboard history — long text is cut so the list stays tidy.', '#ffb340'];
-    S.mic = { app: 'Lobby', muted: false };
     S.shelf = [
       { path: 'C:\\Users\\Andrii\\Pictures\\saar-island-v3.png', name: 'saar-island-v3.png', size: 1843200 },
       { path: 'C:\\Users\\Andrii\\Videos\\Lobby-Battle-v5.mp4', name: 'Lobby-Battle-v5.mp4', size: 48234496 },
@@ -2143,6 +4263,24 @@ function demo() {
       { path: 'C:\\Users\\Andrii\\Downloads\\old-draft.fig', name: 'old-draft.fig', size: 0, missing: true },
     ];
     S.running = [{ name: 'Figma', path: 'figma.exe' }, { name: 'Chrome', path: 'chrome.exe' }, { name: 'Code', path: 'code.exe' }];
+    S.apps = ['Steam', 'Telegram', 'Discord', 'Spotify', 'Notepad', 'Calculator', 'Steam VR', 'Logitech G HUB', 'Telegram Desktop Beta'].map((name, i) => ({ name, id: 'demo' + i }));
+    // “День в цифрах”: выдуманная неделя, только чтобы показать, как выглядит страница.
+    const k = (i) => dayKey(new Date(Date.now() - i * 864e5)), H = 3600;
+    S.days = [[6, 5.2, 1.1, 1.4], [5, 7.4, 0.5, 2.2], [4, 3.1, 0, 0.6], [3, 8.8, 3.2, 1.0], [2, 6.0, 1.8, 2.5], [1, 5.4, 1.5, 1.2]].map(([i, pc, game, music]) => ({
+      date: k(i), pc: pc * H, game: game * H, music: music * H, first: '09:40', last: '23:10', games: game ? { 'Counter-Strike 2': game * H } : {},
+      apps: { 'Google Chrome': 2.1 * H, 'Visual Studio Code': 1.4 * H, Telegram: 0.6 * H }, tracks: { 'M83 — Midnight City': 900 }, done: { timer: 2, todo: 3 } }));
+    S.days.push({ date: k(0), pc: 0, games: { 'Counter-Strike 2': 4800, Terraria: 1300 }, apps: { 'Google Chrome': 7900, 'Visual Studio Code': 5200, Telegram: 2100, 'File Explorer': 900 },
+      tracks: { 'M83 — Midnight City': 1300, 'Daft Punk — Instant Crush': 800 }, done: { timer: 3, todo: 5, shot: 2 } });
+    S.day = { date: k(0), pc: 6 * H + 1200, game: 6100, music: 5400, first: '09:42', last: clock(new Date()), idle: 3, off: false };
+    S.gameExe = 'terraria.exe'; S.gameClose = { 'terraria.exe': ['chrome.exe'] };
+    S.audio = { volume: 62, muted: false, device: 'Speakers (Realtek(R) Audio)' };
+    const soon = (h) => {      // sample reminders stay in daytime: nobody calls mum at 02:30
+      const d = new Date(Math.ceil((Date.now() + h * 3600e3) / 1800e3) * 1800e3), H = d.getHours();
+      if (H >= 21) d.setDate(d.getDate() + 1);
+      if (H >= 21 || H < 9) d.setHours(9 + h, 30, 0, 0);
+      return d.getTime();
+    };
+    S.reminders = [{ id: 'r1', at: soon(2), text: 'Call mum' }, { id: 'r2', at: soon(4), text: 'Pick up the parcel' }];
     setInterval(() => {
       const wave = (base, k) => Math.round(base + 18 * Math.sin(Date.now() / k) + 6 * Math.random());
       S.stats = { cpu: wave(34, 4000), ram: 61, ram_used_gb: 9.8, ram_total_gb: 16, gpu: { name: 'RTX 4050 Laptop GPU', load: wave(22, 2600), temp: 54, vram: 31 }, down: 2.4e6, up: 1.2e5 };
@@ -2156,8 +4294,11 @@ setInterval(() => {
   tickTimers();
   tickReminders();
   showMood();
+  dropTick();
+  sceneTick();
   if (S.toast && Date.now() > S.toast.until) S.toast = null;
   if (S.mode === 'open' && S.page === 'control' && Date.now() - S.radiosAt > 6000) loadRadios();
+  if (S.updLater && !S.game) updNotice();
   render();
 }, 500);
 setInterval(loadWeather, 15 * 60e3);
@@ -2166,8 +4307,17 @@ setInterval(loadWeather, 15 * 60e3);
   let boot = null;
   try { boot = await invoke('boot'); } catch {}
   if (!T) document.documentElement.classList.add('demo');
-  selftest = !!(boot && boot.selftest); S.version = (boot && boot.version) || '';
+  selftest = !!(boot && boot.selftest); S.version = (boot && boot.version) || '0.31.0';
+  // Просмотр в браузере: ?hello — утро, ?evening — вечер (как проверка на GitHub с SAAR_DAY_TEST).
+  const qs = new URLSearchParams(location.search);
+  dayTest = !!(boot && boot.dayTest) || (!T && (qs.has('hello') || qs.has('evening')));
+  breakTest = !!(boot && boot.breakTest) || (!T && qs.has('rest'));
+  sceneTest = !!(boot && boot.sceneTest) || (!T && qs.has('scene'));
   if (!T || (boot && boot.demo)) demo();
+  if (sceneTest) { S.gameClose = { ...S.gameClose, 'powershell.exe': ['SaarAsk.exe', 'SaarTray.exe', 'msedge.exe'] }; S.gamePower = true; S.used = {}; S.hintsSeen = []; EVE_RAMP = 60e3; }
+  if (S.gameSess) S.gameSess = { left: [], ...S.gameSess, pid: 0 };      // Saar перезапустился посреди игры: дальше узнаём её по имени файла
+  if (!T && qs.has('call')) S.micAt = Date.now() - 5000;
+  if (!sceneTest) usedBefore();
   gooMode(S.mode);
   render();
   layout();
@@ -2177,10 +4327,19 @@ setInterval(loadWeather, 15 * 60e3);
   invoke('peripherals_refresh');
   if (S.shelf.length) shelfRefresh();
   invoke('game_mode', { on: S.gameOn });
+  invoke('fps_enable', { on: S.fpsOn });
+  loadPm();
+  if (T) invoke('tr_hotkey', { on: S.trKey }).then((ok) => { S.trHot = !!ok; render(); }).catch(() => {});
   invoke('note', { text: `started kind=${S.kind} stack=${stack().length}` });
+  invoke('note', { text: `motion on=${Motion.on()} windows-off=${Motion.windowsOff()} chosen=${Motion.chosen()}` });
   loadRates();
-  if (selftest) invoke('note', { text: 'calc probe ' + JSON.stringify([calcTry('15% от 2400'), calcTry('1200 + 20%'), calcTry('2*(3+4)'), calcTry('saar island')]) });
+  if (selftest) invoke('note', { text: 'calc probe ' + JSON.stringify([calcTry('15% of 2400'), calcTry('1200 + 20%'), calcTry('2*(3+4)'), calcTry('saar island')]) });
   if (selftest && T) translate('Good morning. How are you?').then((r) => invoke('note', { text: `translate probe ok to=${r[1]} len=${r[0].length}` })).catch((e) => invoke('note', { text: 'translate probe error ' + e }));
   if (selftest && T) findLyrics('Yesterday', 'The Beatles', 0).then((l) => invoke('note', { text: `lyrics probe ok lines=${l ? l.length : 0}` })).catch((e) => invoke('note', { text: 'lyrics probe error ' + e }));
   loadWeather();
+  loadDays();
+  if (S.msgOn && T) msgEnable(true);
+  // Первое включение за день: Saar запустился вместе с Windows — поздороваться (если сегодня ещё не здоровался).
+  if (T || qs.has('hello')) setTimeout(() => helloCheck('start'), T ? 2500 : 300);
+  if (dayTest && (T || qs.has('evening'))) setTimeout(() => eveningCheck(true), T ? 30000 : 600);
 })();
