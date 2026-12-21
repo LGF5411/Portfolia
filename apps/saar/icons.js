@@ -50,6 +50,9 @@ const P = {
   temp: '<path d="M12 4a2 2 0 0 0-2 2v8.300a3.5 3.5 0 1 0 4 0V6a2 2 0 0 0-2-2z"/><path d="M12 10v6"/>',
   down: '<path d="M12 5v13M6.5 12.500L12 18l5.5-5.5"/>',
   upload: '<path d="M12 19V6M6.5 11.500L12 6l5.5 5.5"/>',
+  download: '<path d="M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5"/><path d="M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2"/>',
+  home: '<path d="M4 10.8L12 4l8 6.8V19a1.5 1.5 0 0 1-1.5 1.5H15v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5H5.5A1.5 1.5 0 0 1 4 19z"/>',
+  pocket: '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v5a8.5 8.5 0 0 1-17 0V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 10l3.5 3.5 3.5-3.5"/>',
   grid: '<rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.500c2.5 2.5 3.8 5.3 3.8 8.500s-1.3 6-3.8 8.500c-2.5-2.5-3.8-5.3-3.8-8.500s1.3-6 3.8-8.500z"/>',
   pin: '<path d="M12 20.500s6.5-5.2 6.5-10.300a6.5 6.5 0 0 0-13 0c0 5.1 6.5 10.3 6.5 10.300z"/><circle cx="12" cy="10" r="2.3"/>',
@@ -86,6 +89,10 @@ const P = {
   left: '<path d="M6.5 12h11M12 6.5V4"/>',
   minus: '<path d="M5.5 12h13"/>',
   calendar: '<rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  chart: '<path d="M4 20h16"/><rect x="5.5" y="11" width="3.4" height="6.5" rx="1"/><rect x="10.3" y="5.5" width="3.4" height="12" rx="1"/><rect x="15.1" y="8.5" width="3.4" height="9" rx="1"/>',
+  // Сценарии (0.31): волшебная палочка — «само»; фокус — мишень.
+  wand: '<path d="M4.5 19.5l10-10"/><path d="M13.2 8.2l2.6 2.6"/><path d="M18 3.5v4M16 5.5h4"/><path d="M9.5 4v2.4M8.3 5.2h2.4"/><path d="M19.5 11.6v2.4M18.3 12.8h2.4"/>',
+  focus: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/>',
 };
 const SOLID = {
   play: '<path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 8 5.2z"/>',
