@@ -76,7 +76,6 @@ img, video { display: block; }
 #top .me:hover, #top button.tb:hover { background: var(--chip); }
 #top .grow { flex: 1; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(31, 157, 85, .18); flex: none; }
-#top .clock { font-variant-numeric: tabular-nums; }
 @media (max-width: 1720px) { #top .me span { display: none; } }
 /* the island in the middle needs up to 480 px: on small laptops the name steps back, the labels stay */
 @media (max-width: 1400px) { #top .me b { display: none; } #top .me { padding: 0 6px; } }
