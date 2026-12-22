@@ -16,15 +16,15 @@ window.OS_CONTENT = (function () {
     intro: 'Start with the three open windows. Lobby and Saar run for real, right on this page.',
     motto: 'I draw it, build it and use it. Then I fix what gets in the way.',
     story: [
-      'I was drawing websites at fourteen, and I taught myself front-end so I could see them run. I still work that way: a sketch in Figma, a working version in code, then real people using it.',
-      'Lobby came out of our own game nights. My friends play from Ukraine, the Baltics and Finland, and we wanted to hear the same music without shouting over it. I decide on the flows, the interface and the scope. Claude helps me write the code.'
+      'I first tried drawing websites at fourteen, then dropped it. Years later I came back to design, and now I don’t stop at the picture: a sketch in Figma, a working version, then real people using it.',
+      'Lobby came out of our own game nights. My friends play from Ukraine, the Baltics and Finland, and we wanted to hear the same music without shouting over it. I decide on the flows, the interface and the scope, and use Claude to write the code.'
     ],
     strengths: [
       { icon: 'i-monitor', t: 'Turning an idea into a working app', p: 'Lobby, Saar and Solby began as sketches. Each one now runs on Windows, so I judge it by using it.', ids: ['lobby', 'saar', 'solby'] },
       { icon: 'i-pick', t: 'Making a hard choice simple', p: 'Ninety-six similar jars became a routine in three steps. A wall of PC specifications became four questions.', ids: ['organic', 'pc', 'bolt'] },
       { icon: 'i-undo', t: 'Taking back what I added', p: 'Saar went from twelve tabs to five. Bolt lost its dark map after the first version. Solby got a normal address bar again.', ids: ['saar', 'bolt', 'solby'] }
     ],
-    tools: [['i-type', 'Figma', 'flows, UI, prototypes'], ['i-monitor', 'HTML, CSS, JavaScript', 'working prototypes'], ['i-tag', 'Shopify', 'store themes'], ['i-chip', 'Claude', 'help with code']],
+    tools: [['i-type', 'Figma', 'flows, UI, prototypes'], ['i-tag', 'Shopify', 'store themes'], ['i-chip', 'Claude', 'working prototypes in code']],
     langs: [['Estonian', 'fluent'], ['English', 'B2'], ['Ukrainian', 'native'], ['Russian', 'fluent']]
   };
 
