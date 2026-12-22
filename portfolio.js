@@ -1,15 +1,15 @@
 (()=>{
 const el=id=>document.getElementById(id)
-el('copy').onclick=async function(){
- try{await navigator.clipboard.writeText('andruve09s@gmail.com');this.textContent='Copied ✓'}
- catch{const r=document.createRange();r.selectNodeContents(document.querySelector('.links a'));getSelection().removeAllRanges();getSelection().addRange(r);this.textContent='Email selected'}
- setTimeout(()=>this.textContent='Copy email',2000)
+if(el('copy'))el('copy').onclick=async function(){
+ try{await navigator.clipboard.writeText('andruve09s@gmail.com');this.textContent='Copied'}
+ catch{this.textContent='andruve09s@gmail.com'}
+ setTimeout(()=>this.textContent='Copy address',2400)
 }
 if(el('light'))el('light').onclick=function(){
  const day=document.querySelector('.stage').classList.toggle('day')
  this.setAttribute('aria-pressed',String(day))
  const desk=document.querySelector('.desktop')
- desk.src=day?'assets/en-pc-1.webp':'assets/en-pc-2.webp'
+ desk.src=day?'media/shots/lobby-day.webp':'media/shots/lobby-night.webp'
  desk.alt=day?'Lobby group call by day':'Lobby group call at night'
  document.querySelector('.mobile').src=day?'assets/en-phone-2.webp':'assets/en-phone-6.webp'
 }
@@ -24,7 +24,7 @@ if(el('games')){
  const data=[['CS2',266],['Valorant',524],['Fortnite',193],['Rust',97]]
  function select(target){
   const meets=data.filter(([,fps])=>fps>=target)
-  el('games').innerHTML=data.map(([game,fps])=>'<div class="game '+(fps>=target?'ok':'')+'"><span>'+game+'</span><i style="width:'+fps/5.24+'%"></i><span>'+fps+' FPS '+(fps>=target?'✓':'–')+'</span></div>').join('')
+  el('games').innerHTML=data.map(([game,fps])=>'<div class="game '+(fps>=target?'ok':'')+'"><span>'+game+'</span><i style="width:'+fps/5.24+'%"></i><span>'+fps+' FPS</span></div>').join('')
   el('summary').textContent=meets.length+' of 4 games reach '+target+' FPS at 1080p.'
   for(const b of el('fps').children)b.setAttribute('aria-pressed',String(parseInt(b.textContent)===target))
  }

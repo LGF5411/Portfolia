@@ -15,7 +15,12 @@ demo = ("{:else if q.get('demo')}\n  <!-- Portfolio demo: the same routing as Ap
         "  {#if ui.server}\n    <Window><Sidebar /><ServerView room={app.room} onleave={() => {}} /></Window>\n"
         "  {:else if ui.chat}\n    <Window><Sidebar /><Chat chatId={ui.chat} room={ui.chat === 'c-k' ? r : null} onleave={() => {}} /></Window>\n"
         "  {:else}\n    <Home />\n  {/if}\n")
-open(p, 'w', encoding='utf-8').write(s.replace(a, demo + a))
+s = s.replace(a, demo + a)
+# _build/film.py plays the call through this handle (who talks, the clutch, reactions)
+b = "  const r = room as unknown as RoomController;\n"
+assert s.count(b) == 1, 'Preview.svelte changed: update the film handle'
+s = s.replace(b, b + "  Object.assign(window, { __room: room, __ui: ui });\n")
+open(p, 'w', encoding='utf-8').write(s)
 PY
 mkdir -p "$SITE/_build/noenv"
 cp "$HERE/vite.demo.config.mjs" web/vite.portfolio-demo.config.mjs
